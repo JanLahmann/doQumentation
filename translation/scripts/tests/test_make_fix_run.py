@@ -48,7 +48,14 @@ def test_bakes_several_locales_with_their_own_rules(tmp_path):
     assert "name: 'fix-wave'" in text
     assert "= args" not in text and "(args" not in text      # the template's global is fully replaced
     if shutil.which("node"):
-        assert subprocess.run(["node", "--check", str(out)]).returncode == 0
+        # A workflow script is the body of an async function: top-level
+        # `return` and `await` are legal there, which `node --check` rejects
+        # once Node 22+ detects the file as ES module (`export const meta`).
+        # So check it wrapped the way the Workflow runtime runs it.
+        body = text.replace("export const meta", "const meta", 1)
+        wrapped = tmp_path / "wave-check.js"
+        wrapped.write_text(f"(async () => {{\n{body}\n}})();\n")
+        assert subprocess.run(["node", "--check", str(wrapped)]).returncode == 0
 
 
 def test_splits_per_workflow_and_skips_filled_batches(tmp_path):
