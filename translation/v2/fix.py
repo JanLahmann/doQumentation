@@ -55,7 +55,7 @@ CONTAINS_MIN_SHARE = 0.5
 def fix_instructions(locale: str) -> str:
     lang, register = tr.language_info(locale)
     # Same per-locale list as translate.instructions (via _common).
-    sys.path.insert(0, str(io.REPO / "translation" / "scripts"))
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))   # not io.REPO: tests point it at a tmp dir
     from _common import kept_english_terms, translated_terms
     keep_english = ", ".join(kept_english_terms(locale))
     translate_terms = translated_terms(locale)
