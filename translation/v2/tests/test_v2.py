@@ -17,7 +17,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import po4a_io as io  # noqa: E402
-from check import check_entry  # noqa: E402
+from check import check_entry, indent_shift_problem  # noqa: E402
 
 needs_po4a = pytest.mark.skipif(shutil.which("po4a-translate") is None or shutil.which("msgmerge") is None,
                                 reason="po4a / gettext not installed")
@@ -61,6 +61,26 @@ def test_bare_url_sheds_trailing_punctuation_of_any_script():
     assert check_entry(en, "راجع https://quantum.ibm.com، ثم تابع.\n") == []          # Arabic comma
     assert check_entry(en, "参照 https://quantum.ibm.com。その後続行。\n") == []          # CJK full stop
     assert any("URL" in p for p in check_entry(en, "See https://quantum.ibm.com/x, then.\n"))
+
+
+def test_indent_shift_catches_a_fill_moved_out_of_its_accordion():
+    # sampler-options, sync 086423874: the fill copied the 2-space layout of a
+    # neighbouring entry; mdxcheck failed the page in 16 locales.
+    msgid = ("      Compatible with dynamic circuits when using `qiskit-ibm-runtime` v0.42.0 or later.\n"
+             "      </AccordionItem>\n      <AccordionItem title=\"Gate twirling\">\n"
+             "        Incompatible with:\n      - Fractional gates\n      - Stretches\n")
+    bad = ("  Kompatibel mit dynamischen Circuits ab `qiskit-ibm-runtime` v0.42.0.\n"
+           "  </AccordionItem>\n  <AccordionItem title=\"Gate-Twirling\">\n"
+           "    Inkompatibel mit:\n  - Fraktionalen Gates\n  - Stretches\n")
+    good = bad.replace("\n  ", "\n      ").replace("  Kompatibel", "      Kompatibel", 1)
+    assert check_entry(msgid, bad) == []                  # the per-entry invariants all survive
+    assert "-4 spaces" in indent_shift_problem(msgid, bad)
+    assert indent_shift_problem(msgid, good) is None
+
+
+def test_indent_shift_leaves_rewrapped_prose_alone():
+    assert indent_shift_problem("    A long line\n    wrapped.\n", "    Eine lange Zeile.\n") is None
+    assert indent_shift_problem("Plain prose.", "Einfache Prosa.") is None
 
 
 def test_check_entry_rejects_lost_invariants():

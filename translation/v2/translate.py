@@ -75,7 +75,7 @@ import polib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import po4a_io as io  # noqa: E402
-from check import _code_spans, check_entry  # noqa: E402
+from check import _code_spans, check_entry, indent_shift_problem  # noqa: E402
 
 BATCH_ITEMS = 120
 BATCH_WORDS = 4000        # ~20k output tokens: a 30k-token Write outlived the prompt cache (residual th batch: final turn re-sent 60k fresh)
@@ -786,6 +786,9 @@ def apply(locale: str, prefix: str = "batch", note: str | None = None,
                 if notes and not check_entry(msgid, repaired_str):
                     print(f"NOTE {ident}: {'; '.join(notes)}")
                     msgstr, problems = repaired_str, []
+            shift = indent_shift_problem(msgid, msgstr)
+            if shift:
+                problems.append(shift)
             if problems:
                 rejected += 1
                 print(f"REJECT {ident}: {'; '.join(problems)}")

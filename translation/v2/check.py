@@ -33,6 +33,7 @@ DOQ_PREFIX_RE = re.compile(r"^(DOQ-[A-Z-]+:)")
 TABLE_ROW_RE = re.compile(r"^\s*\|", re.M)
 FENCE_LINE_RE = re.compile(r"^\s*```", re.M)
 FENCE_LINE_RE_LINES = re.compile(r"^\s*```[^\n]*", re.M)
+STRUCT_LINE_RE = re.compile(r"^( *)(?:</?[A-Z]|[-*+] |\d+\. )", re.M)   # JSX tag or list item
 
 
 TEXT_IN_MATH_RE = re.compile(r"\\(?:text|mathrm|textrm|mbox)\{[^}]*\}")
@@ -186,6 +187,26 @@ def _urls(text: str) -> Counter:
     return Counter((a or b).rstrip(".,;:") for a, b in URL_RE.findall(text))
 
 
+def indent_shift_problem(msgid: str, msgstr: str) -> str | None:
+    """A fill that moves every JSX-tag and list-item line by the same number
+    of spaces copied its layout from a neighbouring entry. Inside a nested
+    <Accordion> that closes the wrong element and the page does not compile
+    (sampler-options, 16 locales, sync 086423874: 6 spaces became 2).
+
+    Apply-time only, not part of check_entry: the corpus holds about 60 such
+    shifts that build fine (a de-indented <table>, an indented list in an
+    <Admonition>), and the corpus-wide audit must stay green. A false hit
+    costs one redo of one entry."""
+    a = [len(m) for m in STRUCT_LINE_RE.findall(msgid)]
+    b = [len(m) for m in STRUCT_LINE_RE.findall(msgstr)]
+    if not a or len(a) != len(b):
+        return None
+    shift = {y - x for x, y in zip(a, b)}
+    if len(shift) == 1 and 0 not in shift:
+        return f"tag and list lines shifted by {shift.pop():+d} spaces against the source"
+    return None
+
+
 def check_entry(msgid: str, msgstr: str) -> list[str]:
     """Return a list of human-readable problems; empty means the entry passes."""
     problems: list[str] = []
@@ -264,4 +285,8 @@ if __name__ == "__main__":  # tiny self-test
     assert any("display math" in p for p in check_entry("$$\n\\sum x\n=\n", "$$\n\\sum y\n=\n"))
     assert check_entry("Here is the sum\n$$\n\\sum x\n=\n", "Hier ist die Summe\n$$\n\\sum x\n=\n") == []
     assert check_entry("\\end{cases}\n$$\nwhich shows the claim.", "\\end{cases}\n$$\nwas die Behauptung zeigt.") == []
+    acc = "      Compatible.\n      </AccordionItem>\n      <AccordionItem title=\"X\">\n      - A\n"
+    assert indent_shift_problem(acc, acc.replace("Compatible", "Kompatibel")) is None
+    assert "-4 spaces" in indent_shift_problem(acc, acc.replace("Compatible", "Kompatibel").replace("      ", "  "))
+    assert indent_shift_problem("    wrapped\n    prose\n", "Umbrochene Prosa\n") is None
     print("check.py self-test ok")
