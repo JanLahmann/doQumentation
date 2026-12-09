@@ -83,7 +83,7 @@ All participants share one Jupyter server and one user account in the container:
 
 ### Development
 
-**Prerequisites:** Node.js 20+, Python 3.9+ (only for content sync and the translation tools)
+**Prerequisites:** Node.js 22+ (CI and Docker use 24), Python 3.9+ (only for content sync and the translation tools)
 
 ```bash
 git clone https://github.com/JanLahmann/doQumentation.git

@@ -264,7 +264,7 @@ python scripts/sync-content.py --generate-locale-notebooks --locale de
 podman compose --profile jupyter up   # Full stack → :8080 (site) + :8888 (JupyterLab)
 ```
 
-**Deps:** Docusaurus 3.x, React 18, remark-math + rehype-katex, thebelab 0.4.x (CDN), Node.js 18+, Python 3.9+.
+**Deps:** Docusaurus 3.x, React 18, remark-math + rehype-katex, thebelab 0.4.x (CDN), Node.js 22+ (CI and Docker: 24, from `.nvmrc`), Python 3.9+.
 
 ---
 
