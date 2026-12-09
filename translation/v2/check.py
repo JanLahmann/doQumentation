@@ -33,6 +33,7 @@ DOQ_PREFIX_RE = re.compile(r"^(DOQ-[A-Z-]+:)")
 TABLE_ROW_RE = re.compile(r"^\s*\|", re.M)
 FENCE_LINE_RE = re.compile(r"^\s*```", re.M)
 FENCE_LINE_RE_LINES = re.compile(r"^\s*```[^\n]*", re.M)
+STRUCT_LINE_RE = re.compile(r"^( *)(?:</?[A-Za-z]|[-*+] |\d+\. )", re.M)   # JSX/HTML tag or list item
 
 
 TEXT_IN_MATH_RE = re.compile(r"\\(?:text|mathrm|textrm|mbox)\{[^}]*\}")
@@ -186,6 +187,37 @@ def _urls(text: str) -> Counter:
     return Counter((a or b).rstrip(".,;:") for a, b in URL_RE.findall(text))
 
 
+def undo_indent_shift(msgid: str, msgstr: str) -> tuple[str, str | None]:
+    """Undo a uniform indentation shift of the structure lines.
+
+    A fill that moves every tag and list-item line by the same number of
+    spaces copied its layout from a neighbouring entry. Inside a nested
+    <Accordion> that closes the wrong element, and the page does not compile
+    (sampler-options, 16 locales, sync 086423874: 6 spaces became 2). The
+    defect is mechanical, so it is repaired: every line moves back by the
+    shift. Prose lines are compared nowhere, so re-wrapping stays free.
+
+    It is not a check_entry rejection: the corpus holds 9 such shifts
+    (2026-12-09) that build fine, and the corpus-wide audit gate must stay
+    green. Callers run it only on new text (apply, mechanical transfer).
+    Returns (msgstr, None) when there is nothing to undo."""
+    a = [len(m) for m in STRUCT_LINE_RE.findall(msgid)]
+    b = [len(m) for m in STRUCT_LINE_RE.findall(msgstr)]
+    if not a or len(a) != len(b):
+        return msgstr, None
+    shift = {y - x for x, y in zip(a, b)}
+    if len(shift) != 1 or 0 in shift:
+        return msgstr, None
+    d = shift.pop()
+    lines = []
+    for line in msgstr.split("\n"):
+        if line.strip():
+            lead = len(line) - len(line.lstrip(" "))
+            line = " " * max(0, lead - d) + line.lstrip(" ")
+        lines.append(line)
+    return "\n".join(lines), f"re-indented by {-d:+d} spaces to match the source's tag and list lines"
+
+
 def check_entry(msgid: str, msgstr: str) -> list[str]:
     """Return a list of human-readable problems; empty means the entry passes."""
     problems: list[str] = []
@@ -264,4 +296,10 @@ if __name__ == "__main__":  # tiny self-test
     assert any("display math" in p for p in check_entry("$$\n\\sum x\n=\n", "$$\n\\sum y\n=\n"))
     assert check_entry("Here is the sum\n$$\n\\sum x\n=\n", "Hier ist die Summe\n$$\n\\sum x\n=\n") == []
     assert check_entry("\\end{cases}\n$$\nwhich shows the claim.", "\\end{cases}\n$$\nwas die Behauptung zeigt.") == []
+    acc = "      Compatible.\n      </AccordionItem>\n      <AccordionItem title=\"X\">\n      - A\n"
+    de = acc.replace("Compatible", "Kompatibel")
+    assert undo_indent_shift(acc, de) == (de, None)
+    fixed, note = undo_indent_shift(acc, de.replace("      ", "  "))
+    assert fixed == de and "+4" in note
+    assert undo_indent_shift("    wrapped\n    prose\n", "Umbrochene Prosa\n")[1] is None
     print("check.py self-test ok")

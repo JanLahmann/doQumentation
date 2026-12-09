@@ -17,7 +17,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import po4a_io as io  # noqa: E402
-from check import check_entry  # noqa: E402
+from check import check_entry, undo_indent_shift  # noqa: E402
 
 needs_po4a = pytest.mark.skipif(shutil.which("po4a-translate") is None or shutil.which("msgmerge") is None,
                                 reason="po4a / gettext not installed")
@@ -61,6 +61,38 @@ def test_bare_url_sheds_trailing_punctuation_of_any_script():
     assert check_entry(en, "راجع https://quantum.ibm.com، ثم تابع.\n") == []          # Arabic comma
     assert check_entry(en, "参照 https://quantum.ibm.com。その後続行。\n") == []          # CJK full stop
     assert any("URL" in p for p in check_entry(en, "See https://quantum.ibm.com/x, then.\n"))
+
+
+def test_undo_indent_shift_repairs_a_fill_moved_out_of_its_accordion():
+    # sampler-options, sync 086423874: the fill copied the 2-space layout of a
+    # neighbouring entry; mdxcheck failed the page in 16 locales.
+    msgid = ("      Compatible with dynamic circuits when using `qiskit-ibm-runtime` v0.42.0 or later.\n"
+             "      </AccordionItem>\n      <AccordionItem title=\"Gate twirling\">\n"
+             "        Incompatible with:\n      - Fractional gates\n      - Stretches\n")
+    good = ("      Kompatibel mit dynamischen Circuits ab `qiskit-ibm-runtime` v0.42.0.\n"
+            "      </AccordionItem>\n      <AccordionItem title=\"Gate-Twirling\">\n"
+            "        Inkompatibel mit:\n      - Fraktionalen Gates\n      - Stretches\n")
+    bad = "\n".join(l[4:] if l.strip() else l for l in good.split("\n"))
+    assert check_entry(msgid, bad) == []                  # the per-entry invariants all survive
+    fixed, note = undo_indent_shift(msgid, bad)
+    assert fixed == good and "+4" in note
+    assert undo_indent_shift(msgid, good) == (good, None)
+
+
+def test_undo_indent_shift_leaves_rewrapped_prose_and_mixed_layouts_alone():
+    assert undo_indent_shift("    A long line\n    wrapped.\n", "    Eine lange Zeile.\n")[1] is None
+    assert undo_indent_shift("Plain prose.", "Einfache Prosa.")[1] is None
+    mixed = "<Admonition>\n- a\n- b\n"
+    assert undo_indent_shift(mixed, "<Admonition>\n    - a\n    - b\n")[1] is None   # not uniform
+
+
+def test_mechanical_transfer_carries_a_reindented_block_at_the_new_depth():
+    import translate as tr
+    old_en = "  </AccordionItem>\n  <AccordionItem title=\"A\">\n  - One\n"
+    new_en = "      </AccordionItem>\n      <AccordionItem title=\"A\">\n      - One\n"
+    old_de = "  </AccordionItem>\n  <AccordionItem title=\"A\">\n  - Eins\n"
+    assert tr.mechanical_transfer(old_en, new_en, old_de) == \
+        "      </AccordionItem>\n      <AccordionItem title=\"A\">\n      - Eins\n"
 
 
 def test_check_entry_rejects_lost_invariants():
