@@ -81,7 +81,7 @@ git remote add upstream https://github.com/JanLahmann/doQumentation.git
 git worktree add ../doq-<locale> -b i18n/<locale>-wip && cd ../doq-<locale>
 # docs/ (the English) is tracked in git; nothing to generate for it.
 ```
-Node 20+, Python 3.11+, and for the v2 pipeline po4a ≥ 0.74, GNU gettext
+Node 24+, Python 3.11+, and for the v2 pipeline po4a ≥ 0.74, GNU gettext
 and the `polib` package (`brew install po4a gettext` / `apt-get install
 po4a gettext`, `pip install polib`; see `translation/v2/README.md`,
 *Dependencies*). The rendered pages under `i18n/<LOCALE>/…/current/` are
