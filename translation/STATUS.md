@@ -1,6 +1,6 @@
 # Translation Status
 
-*Auto-generated on 2026-12-09 by `translation-status.py --write-status`.*
+*Auto-generated on 2026-12-10 by `translation-status.py --write-status`.*
 *Do not edit manually — regenerate with:*
 
 ```bash
@@ -17,23 +17,23 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 
 | Locale | Code | Pages | Entries | Fuzzy | Untranslated | Pages mid-update | Reviewed pages |
 |--------|------|------:|--------:|------:|-------------:|-----------------:|---------------:|
-| German | `de` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Spanish | `es` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Ukrainian | `uk` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Japanese | `ja` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| French | `fr` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Italian | `it` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Portuguese | `pt` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Tagalog | `tl` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Arabic | `ar` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Hebrew | `he` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Malay | `ms` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Indonesian | `id` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Thai | `th` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Korean | `ko` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Polish | `pl` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Romanian | `ro` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
-| Czech | `cs` | 576/576 | 33782 | 0 | 0 | 0 | 205 |
+| German | `de` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Spanish | `es` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Ukrainian | `uk` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Japanese | `ja` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| French | `fr` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Italian | `it` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Portuguese | `pt` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Tagalog | `tl` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Arabic | `ar` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Hebrew | `he` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Malay | `ms` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Indonesian | `id` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Thai | `th` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Korean | `ko` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Polish | `pl` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Romanian | `ro` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| Czech | `cs` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
 
 ## Per-Locale Detail
 
@@ -42,7 +42,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -52,7 +52,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -62,7 +62,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -72,7 +72,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -82,7 +82,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -92,7 +92,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -102,7 +102,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -112,7 +112,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -122,7 +122,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -132,7 +132,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -142,7 +142,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -152,7 +152,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -162,7 +162,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -172,7 +172,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -182,7 +182,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -192,7 +192,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
@@ -202,7 +202,7 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
 | Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8458 | 0 | 0 | 59 |
+| Guides | 208/208 | 8498 | 0 | 0 | 57 |
 | Courses | 169/169 | 12202 | 0 | 0 | 126 |
 | Modules | 16/16 | 2463 | 0 | 0 | 3 |
 | Other | 108/108 | 4022 | 0 | 0 | 8 |
