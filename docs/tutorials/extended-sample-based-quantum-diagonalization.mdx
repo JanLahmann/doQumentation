@@ -1,0 +1,2058 @@
+---
+title: "Extended sample-based quantum diagonalization of molecular excited states"
+sidebar_label: "Extended sample-based quantum diagonalization of molecular excited states"
+description: "Use extended sample-based quantum diagonalization to compute ground and excited states of a nitrogen molecule with IBM Quantum hardware."
+notebook_path: "tutorials/extended-sample-based-quantum-diagonalization.ipynb"
+---
+
+import TutorialFeedback from '@site/src/components/TutorialFeedback';
+
+<OpenInLabBanner notebookPath="tutorials/extended-sample-based-quantum-diagonalization.ipynb" />
+
+
+
+{/* cspell:ignore eigenpairs frameon edgecolor xycoords borderaxespad xytext textcoords nroots civecs */}
+
+*Usage estimate: about 30 seconds on a Heron r3 processor (NOTE: This is an estimate only. Your runtime might vary.)*
+## Learning outcomes
+
+- Compute low-lying excited states of a molecule with sample-based quantum diagonalization (SQD) on IBM Quantum&reg; hardware.
+- Explain the difference between multi-root SQD and extended SQD (Ext-SQD).
+- Build an extended determinant space with single- and double-excitation operators.
+- Calculate excitation energies, and check them against an exact active-space reference.
+
+## Prerequisites
+
+- Complete the [Sample-based quantum diagonalization of a chemistry Hamiltonian](/tutorials/sample-based-quantum-diagonalization) tutorial, which covers the ground-state SQD workflow and self-consistent configuration recovery (S-CORE).
+- Be familiar with second quantization, Slater determinants, and full configuration interaction (FCI) in a molecular active space. The [Quantum diagonalization algorithms](/learning/courses/quantum-diagonalization-algorithms) course covers the background.
+- Know that a state of total spin $S$ has $\langle \hat S^2\rangle=S(S+1)$.
+- Know how to [sample a circuit with the Sampler primitive](/guides/get-started-with-sampler).
+## Background
+
+This tutorial follows the extended sample-based quantum diagonalization method of Barison, Robledo Moreno, and Motta [\[1\]](#references).
+
+SQD [\[2\]](#references) combines quantum sampling with classical diagonalization, and has been applied to increasingly large molecules [\[3\]](#references). A quantum circuit samples electronic configurations, represented as occupation-number bitstrings. S-CORE uses the samples to recover a physically valid set of determinants $\mathcal S$. A classical solver then diagonalizes the molecular Hamiltonian in the subspace that these determinants span, which gives an approximate ground state:
+
+$$
+|\widetilde{\Phi}_0\rangle=\sum_{y_k\in\mathcal S} c_{k0}|y_k\rangle .
+$$
+
+A simple way to estimate excited states is to compute several eigenpairs of the Hamiltonian in the same subspace. This approach is called **multi-root SQD**. However, the circuit and the recovery procedure are designed primarily for the ground state, so the subspace can miss configurations that are important for excited states.
+
+**Ext-SQD** enlarges the determinant space before it computes the excited states. First, it removes the configurations with small ground-state coefficients. The remaining determinants become seeds for particle-number-conserving excitation operators. For a seed $|y_k\rangle$,
+
+$$
+\hat E_I|y_k\rangle=\gamma_{Ik}|z_{Ik}\rangle,\qquad\gamma_{Ik}\in\{0,\pm1\}.
+$$
+
+Nonzero actions generate additional determinants $|z_{Ik}\rangle$. After duplicates are removed, the Hamiltonian is diagonalized again in the extended space. This tutorial uses single and double excitations.
+
+The extension is entirely classical post-processing. It reuses the quantum samples from the ground-state SQD calculation, so the excited states need no additional QPU time.
+
+To identify the states, this tutorial computes $\langle\hat S^2\rangle$ for each eigenvector. Singlets have $\langle\hat S^2\rangle\approx0$ and triplets have $\langle\hat S^2\rangle\approx2$. The target states are the ground-state singlet $S_0$, the lowest triplet $T_1$, and the first excited singlet $S_1$ of the $\mathrm{N}_2$ molecule.
+## Requirements
+
+Before starting this tutorial, be sure you have the following installed. This tutorial was tested with the following versions:
+
+- Qiskit SDK v2.5.2 (`pip install qiskit==2.5.2`)
+- IBM Quantum Compute client v0.49.0 (`pip install qiskit-ibm-runtime==0.49.0`)
+- [SQD Qiskit addon](https://docs.quantum.ibm.com/tools/qiskit-addon-sqd) v0.13.1 (`pip install qiskit-addon-sqd==0.13.1`)
+- [ffsim](https://qiskit-community.github.io/ffsim/) v0.0.84 (`pip install ffsim==0.0.84`)
+- [PySCF](https://pyscf.org/) v2.14.0 (`pip install pyscf==2.14.0`)
+- NumPy v2.5.3 (`pip install numpy==2.5.3`)
+- Matplotlib v3.10.1 (`pip install matplotlib==3.10.1`)
+## Setup
+
+Import the packages.
+
+```python
+# Added by doQumentation — installs the packages this notebook needs if they are missing
+import importlib.util
+
+_needed = {"ffsim": "ffsim", "matplotlib": "matplotlib", "numpy": "numpy", "pyscf": "pyscf", "qiskit": "qiskit", "qiskit_addon_sqd": "qiskit-addon-sqd", "qiskit_ibm_runtime": "qiskit-ibm-runtime"}
+_missing = [pip for module, pip in _needed.items()
+            if importlib.util.find_spec(module) is None]
+# One at a time, so a package that fails to install does not block the others
+for _pip in _missing:
+    %pip install -q {_pip}
+if not _missing:
+    print("\u2713 All required packages are installed")
+```
+
+```python
+import time
+import warnings
+from functools import partial
+from math import comb
+from itertools import combinations
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+import pyscf
+import pyscf.cc
+import pyscf.mcscf
+import pyscf.ao2mo
+from pyscf.fci import selected_ci
+import pyscf.fci.addons
+import pyscf.fci.direct_spin1
+import pyscf.fci.spin_op
+
+import ffsim
+from qiskit import QuantumCircuit, QuantumRegister
+from qiskit.transpiler import CouplingMap
+from qiskit.primitives import StatevectorSampler
+from qiskit.providers.fake_provider import GenericBackendV2
+from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler
+
+from qiskit_addon_sqd.fermion import (
+    diagonalize_fermionic_hamiltonian,
+    solve_sci_batch,
+    enlarge_batch_from_transitions,
+    bitstring_matrix_to_ci_strs,
+)
+
+HARTREE2EV = 27.211386
+
+# A single random generator drives the sampling and S-CORE steps; SEED also fixes
+# the fake backend and the transpiler. This reduces run-to-run variation, but the
+# sampled counts can still differ between runs.
+SEED = 1
+rng = np.random.default_rng(SEED)
+```
+
+The following helper functions log the progress of long-running steps, print the summary tables, and draw the figures for both examples. Expand each section to view the code.
+
+<Accordion>
+  <AccordionItem title="Click to view the logging helpers">
+    
+  </AccordionItem>
+  <AccordionItem title="Click to view the reporting helpers">
+    
+  </AccordionItem>
+  <AccordionItem title="Click to view the plotting helpers">
+    
+  </AccordionItem>
+</Accordion>
+
+```python
+def log(msg: str) -> None:
+    """Timestamped, flushed progress print for long-running steps."""
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+def format_seconds(dt: float) -> str:
+    if dt < 60:
+        return f"{dt:.1f}s"
+    if dt < 3600:
+        return f"{dt / 60:.1f} min"
+    return f"{dt / 3600:.2f} h"
+```
+
+```python
+def _fmt(x, nd=6):
+    if x is None:
+        return "--"
+    if isinstance(x, str):
+        return x
+    if isinstance(x, float):
+        return f"{x:.{nd}f}"
+    return f"{int(x):,}"
+
+def _print_simple_table(headers, rows, indent="  "):
+    rows = [[str(c) for c in row] for row in rows]
+    headers = [str(h) for h in headers]
+
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, value in enumerate(row):
+            widths[i] = max(widths[i], len(value))
+
+    def line(row):
+        return indent + " | ".join(
+            value.ljust(widths[i]) for i, value in enumerate(row)
+        )
+
+    print(line(headers))
+    print(indent + "-+-".join("-" * width for width in widths))
+    for row in rows:
+        print(line(row))
+
+def excitation_gap_ev(labeled, initial_key, final_key):
+    """Return E_final - E_initial in eV, or None if either state is missing."""
+    initial = labeled.get(initial_key)
+    final = labeled.get(final_key)
+
+    if initial is None or final is None:
+        return None
+
+    return (final["energy"] - initial["energy"]) * HARTREE2EV
+
+def print_summary(result):
+    """Print subspace diagnostics, state energies, and excitation gaps."""
+    print("\n" + "=" * 78)
+    print("Calculation summary")
+    print("=" * 78)
+
+    diagnostics = [
+        ["system / basis", f"{result['system']} / {result['basis']}"],
+        ["active space", result["active_space"]],
+        ["logical qubits", _fmt(result["logical_qubits"])],
+        ["shots", _fmt(result["shots"])],
+        ["unique sampled bitstrings", _fmt(result["n_unique_samples"])],
+        [
+            "SQD alpha / beta strings",
+            f"{_fmt(result['n_alpha_sqd'])} / {_fmt(result['n_beta_sqd'])}",
+        ],
+        ["SQD solver dimension", _fmt(result["D_sqd"])],
+        ["weight cutoff", f"{result['weight_cutoff']:.0e}"],
+        ["retained seeds", _fmt(result["n_retained"])],
+        ["retained CI weight", f"{result['retained_weight']:.6f}"],
+        ["generated rows N_img", _fmt(result["n_generated_rows"])],
+        [
+            "Ext-SQD alpha / beta strings",
+            f"{_fmt(result['n_alpha_ext'])} / {_fmt(result['n_beta_ext'])}",
+        ],
+        ["Ext-SQD solver dimension", _fmt(result["D_ext"])],
+        ["S-CORE iterations", _fmt(result["s_core_iterations"])],
+    ]
+
+    for name, dt in result.get("timings", {}).items():
+        diagnostics.append([f"time: {name}", format_seconds(dt)])
+
+    _print_simple_table(["quantity", "value"], diagnostics)
+
+    # Collect the methods that are available.
+    methods = []
+
+    casci = result.get("casci")
+    if casci is not None:
+        methods.append(("CASCI", casci))
+
+    if result.get("sqd") is not None:
+        methods.append(("SQD", result["sqd"]))
+
+    if result.get("ext") is not None:
+        methods.append(("Ext-SQD", result["ext"]))
+
+    # State energies and spin.
+    energy_rows = []
+    for method_name, labeled in methods:
+        for state_label in result["state_order"]:
+            state = labeled.get(state_label)
+
+            if state is None:
+                energy = "not found"
+                spin2 = "--"
+            else:
+                energy = f"{state['energy']:.6f}"
+                spin2 = f"{state['spin2']:.4f}"
+
+            energy_rows.append([method_name, state_label, energy, spin2])
+
+    print("\nTotal energies")
+    _print_simple_table(
+        ["method", "state", "E [Ha]", "<S^2>"],
+        energy_rows,
+    )
+
+    # Excitation gaps.
+    gap_specs = result["gap_specs"]
+    gap_headers = ["method"] + [
+        f"{initial}->{final}" for initial, final in gap_specs
+    ]
+
+    gap_rows = []
+    for method_name, labeled in methods:
+        row = [method_name]
+
+        for initial, final in gap_specs:
+            gap = excitation_gap_ev(labeled, initial, final)
+            row.append("not found" if gap is None else f"{gap:.4f}")
+
+        gap_rows.append(row)
+
+    print("\nExcitation gaps (eV)")
+    _print_simple_table(gap_headers, gap_rows)
+
+    print("=" * 78 + "\n")
+```
+
+```python
+# Colors follow the method in every figure: SQD, Ext-SQD, and the CASCI reference.
+METHOD_COLORS = {"SQD": "#257de0", "Ext-SQD": "#f47230", "CASCI": "#00b894"}
+TEXT_PRIMARY = "#191919"
+TEXT_SECONDARY = "#666666"
+GRID_COLOR = "#e5e5e5"
+# Total spin is encoded by line style in the energy-level diagram.
+SPIN_CLASSES = (
+    (0.0, "singlet", "-"),
+    (1.0, "triplet", "--"),
+    (2.0, "quintet", ":"),
+)
+
+def _style_axes(ax):
+    ax.grid(axis="y", color=GRID_COLOR, lw=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+
+def _spin_class(spin2, spin_tol=0.25):
+    for spin, name, style in SPIN_CLASSES:
+        if abs(spin2 - spin * (spin + 1.0)) <= spin_tol:
+            return name, style
+    return "other", "-."
+
+def plot_diagnostics(result, title_prefix=""):
+    """Plot S-CORE convergence and the final SQD orbital occupancies."""
+    casci = result.get("casci")
+    hist = np.asarray(result["energy_history"], dtype=float)
+    iters = np.arange(1, len(hist) + 1)
+    ground = result["state_order"][0]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+
+    ax = axes[0]
+    if casci is not None and casci.get(ground) is not None:
+        ax.plot(
+            iters,
+            np.abs(hist - casci[ground]["energy"]),
+            marker="o",
+            ms=8,
+            lw=2,
+            color=METHOD_COLORS["SQD"],
+            label="SQD energy error",
+        )
+        ax.axhline(
+            1.6e-3,
+            ls="--",
+            lw=1.5,
+            color=TEXT_SECONDARY,
+            label="chemical accuracy (1.6 mHa)",
+        )
+        ax.set_ylim(bottom=0)
+        ax.set_ylabel(r"$|E_{\mathrm{SQD}} - E_{\mathrm{CASCI}}|$ (Ha)")
+        ax.legend(frameon=False)
+    else:
+        ax.plot(
+            iters, hist, marker="o", ms=8, lw=2, color=METHOD_COLORS["SQD"]
+        )
+        ax.ticklabel_format(axis="y", useOffset=False)
+        ax.set_ylabel(r"$E_{\mathrm{SQD}}$ (Ha)")
+    ax.set_xticks(iters)
+    ax.set_xlabel("S-CORE iteration")
+    ax.set_title(f"{title_prefix}ground-state convergence")
+    _style_axes(ax)
+
+    ax = axes[1]
+    occ_a, occ_b = result["orbital_occupancies"]
+    occupancies = np.asarray(occ_a) + np.asarray(occ_b)
+    ax.bar(
+        range(len(occupancies)),
+        occupancies,
+        width=0.8,
+        color=METHOD_COLORS["SQD"],
+        edgecolor="white",
+        linewidth=2,
+    )
+    ax.set_xticks(range(len(occupancies)))
+    ax.set_xlabel("spatial orbital")
+    ax.set_ylabel(r"occupancy ($\alpha + \beta$)")
+    ax.set_title(f"{title_prefix}SQD orbital occupancies (final iteration)")
+    _style_axes(ax)
+
+    plt.tight_layout()
+    plt.show()
+
+def plot_states(result, title_prefix=""):
+    """Plot all computed roots as energy levels, and the requested excitation gaps."""
+    casci = result.get("casci")
+    methods = [
+        ("SQD", result["sqd_roots"], result["sqd"]),
+        ("Ext-SQD", result["ext_roots"], result["ext"]),
+    ]
+    if casci is not None:
+        methods.append(("CASCI", result["casci_roots"], casci))
+    ground = result["state_order"][0]
+    ref_name, ref_roots, ref_labeled = methods[-1]
+    if ref_labeled.get(ground) is not None:
+        e_ref, ref_desc = (
+            ref_labeled[ground]["energy"],
+            f"{ground}, {ref_name}",
+        )
+    else:  # reference ground state not found: fall back to the lowest computed root
+        e_ref, ref_desc = (
+            min(s["energy"] for s in ref_roots),
+            f"lowest root, {ref_name}",
+        )
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+
+    # Left: every computed root, relative to the ground state of the reference method.
+    ax = axes[0]
+    spin_seen = {}
+    for col, (name, roots, labeled) in enumerate(methods):
+        for state in roots:
+            spin_name, style = _spin_class(state["spin2"])
+            spin_seen[spin_name] = style
+            ax.hlines(
+                (state["energy"] - e_ref) * HARTREE2EV,
+                col - 0.3,
+                col + 0.3,
+                color=METHOD_COLORS[name],
+                lw=2,
+                ls=style,
+            )
+        missing = []
+        for label in result["state_order"]:
+            state = labeled.get(label)
+            if state is None:
+                missing.append(label)
+            else:
+                ax.annotate(
+                    label,
+                    (col + 0.33, (state["energy"] - e_ref) * HARTREE2EV),
+                    va="center",
+                    fontsize=9,
+                    color=TEXT_PRIMARY,
+                )
+        if missing:
+            ax.annotate(
+                "\n".join(f"{m}: not found" for m in missing),
+                (col, 0.5),
+                xycoords=("data", "axes fraction"),
+                ha="center",
+                va="center",
+                fontsize=9,
+                color=TEXT_SECONDARY,
+            )
+    ax.set_xticks(range(len(methods)))
+    ax.set_xticklabels([name for name, _, _ in methods])
+    ax.set_xlim(-0.6, len(methods) - 0.3)
+    ax.set_ylabel(f"$E - E$({ref_desc}) (eV)")
+    ax.set_title(f"{title_prefix}computed roots", pad=26)
+    handles = [
+        plt.Line2D([], [], color=TEXT_SECONDARY, lw=2, ls=style, label=name)
+        for name, style in spin_seen.items()
+    ]
+    # Legend above the panel, between the title and the axes, so it never covers a root.
+    ax.legend(
+        handles=handles,
+        frameon=False,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=len(handles),
+        borderaxespad=0.3,
+    )
+    _style_axes(ax)
+
+    # Right: excitation gaps (error versus CASCI when the reference is available).
+    ax = axes[1]
+    gap_specs = result["gap_specs"]
+    x = np.arange(len(gap_specs))
+
+    def gaps_of(labeled):
+        gaps = [excitation_gap_ev(labeled, a, b) for a, b in gap_specs]
+        return np.array([np.nan if g is None else g for g in gaps])
+
+    if casci is not None:
+        reference = gaps_of(casci)
+        series = [
+            (name, gaps_of(labeled) - reference)
+            for name, _, labeled in methods[:-1]
+        ]
+        ax.set_ylabel("gap error vs CASCI (eV)")
+        ax.set_title(f"{title_prefix}excitation-gap error", pad=26)
+
+        def fmt(v):
+            return f"{v:+.3f} eV"
+
+    else:
+        series = [(name, gaps_of(labeled)) for name, _, labeled in methods]
+        ax.set_ylabel("gap (eV)")
+        ax.set_title(f"{title_prefix}excitation gaps", pad=26)
+
+        def fmt(v):
+            return f"{v:.3f} eV\n{v / HARTREE2EV:.4f} Ha"
+
+    width = 0.8 / len(series)
+    for i, (name, values) in enumerate(series):
+        bars = ax.bar(
+            x + (i - (len(series) - 1) / 2) * width,
+            values,
+            width,
+            color=METHOD_COLORS[name],
+            edgecolor="white",
+            linewidth=2,
+            label=name,
+        )
+        for bar, value in zip(bars, values):
+            if np.isfinite(value):
+                up = value >= 0
+                ax.annotate(
+                    fmt(value),
+                    (bar.get_x() + bar.get_width() / 2, value),
+                    xytext=(0, 3 if up else -3),
+                    textcoords="offset points",
+                    ha="center",
+                    va="bottom" if up else "top",
+                    fontsize=9,
+                    color=TEXT_PRIMARY,
+                )
+            else:
+                ax.annotate(
+                    "not found",
+                    (bar.get_x() + bar.get_width() / 2, 0.0),
+                    xytext=(0, 3),
+                    textcoords="offset points",
+                    ha="center",
+                    va="bottom",
+                    fontsize=9,
+                    color=TEXT_SECONDARY,
+                )
+    ax.axhline(0.0, color=TEXT_SECONDARY, lw=0.8)
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"{a}$\\to${b}" for a, b in gap_specs])
+    # Fix the limits explicitly: missing (NaN) bars do not enter autoscaling, and bars
+    # pin the y-axis at zero, which would hide "not found" and value labels.
+    ax.set_xlim(-0.6, len(gap_specs) - 0.4)
+    finite = np.concatenate(
+        [values[np.isfinite(values)] for _, values in series] + [np.zeros(1)]
+    )
+    lo, hi = finite.min(), finite.max()
+    pad = 0.25 * ((hi - lo) or 1.0)
+    ax.set_ylim(lo - pad if lo < 0 else 0.0, hi + pad)
+    ax.legend(frameon=False, loc="upper left")
+    _style_axes(ax)
+
+    plt.tight_layout()
+    plt.show()
+```
+
+## Small-scale simulator example
+
+This example uses $\mathrm{N}_2$ with a bond length of 1.0 $\AA$ and the 6-31G basis, in a frozen-core active space of ten electrons in twelve spatial orbitals, $(10e,12o)$. It maps to 24 qubits. Steps 1 to 3 and the first part of Step 4 follow the ground-state SQD workflow. The rest of Step 4 computes the excited states.
+### Step 1: Map classical inputs to a quantum problem
+
+Build $\mathrm{N}_2$, and freeze the two lowest-energy restricted Hartree-Fock (RHF) orbitals, which form the nitrogen $1s$ core. The next twelve RHF orbitals hold ten electrons and form the active space, which maps to 24 qubits under the Jordan-Wigner transformation. Then compute the one- and two-electron active-space integrals, and the coupled-cluster singles and doubles (CCSD) amplitudes in the same orbital basis.
+
+```python
+# Molecule and active-space definition.
+R = 1.0  # N-N bond length in angstrom
+basis = "6-31g"
+n_frozen = 2  # frozen N 1s core orbitals
+norb = 12  # active spatial orbitals
+n_active_elec = 10
+
+# Build N2 and perform a restricted Hartree-Fock calculation.
+molecule = pyscf.gto.Mole()
+molecule.build(
+    atom=[["N", (0, 0, 0)], ["N", (0, 0, R)]],
+    basis=basis,
+    symmetry="Dooh",
+    verbose=0,
+)
+mean_field = pyscf.scf.RHF(molecule).run()
+
+na = nb = n_active_elec // 2
+nelec = (na, nb)
+active = range(n_frozen, n_frozen + norb)
+logical_qubits = 2 * norb
+D_full = comb(norb, na) * comb(norb, nb)
+
+# Active-space integrals and CCSD amplitudes in the same orbital basis.
+casci = pyscf.mcscf.CASCI(mean_field, norb, n_active_elec)
+mo = casci.sort_mo(active, base=0)
+h1e, e_core = casci.get_h1cas(mo)
+h2e = pyscf.ao2mo.restore(1, casci.get_h2cas(mo), norb)
+
+ccsd = pyscf.cc.CCSD(
+    mean_field,
+    frozen=[i for i in range(molecule.nao_nr()) if i not in active],
+    mo_coeff=mo,
+).run()
+t1, t2 = ccsd.t1, ccsd.t2
+
+print(
+    f"N2 ({n_active_elec}e, {norb}o) {basis}, frozen core = {n_frozen}, R = {R} A"
+)
+print(f"N_alpha = {na}, N_beta = {nb}")
+print(f"spatial orbitals = {norb}, logical qubits = {logical_qubits}")
+print(
+    f"full M_S=0 determinant dimension = C({norb},{na}) C({norb},{nb}) = {D_full:,}"
+)
+```
+
+```text
+N2 (10e, 12o) 6-31g, frozen core = 2, R = 1.0 A
+N_alpha = 5, N_beta = 5
+spatial orbitals = 12, logical qubits = 24
+full M_S=0 determinant dimension = C(12,5) C(12,5) = 627,264
+```
+
+Prepare a spin-balanced [local unitary cluster Jastrow (LUCJ)](https://qiskit-community.github.io/ffsim/explanations/lucj.html) ansatz from the CCSD amplitudes. The ansatz adapts to the qubit connectivity, so the `generate_lucj_pass_manager` function from ffsim uses a backend to choose the alpha-beta interaction pairs and the compilation strategy. This example doesn't need credentials because it uses a generic fake backend with square-lattice connectivity.
+
+```python
+coupling_map = CouplingMap.from_grid(norb, 2)
+layout_backend = GenericBackendV2(
+    coupling_map.size(),
+    coupling_map=coupling_map,
+    basis_gates=["cp", "xx_plus_yy", "p", "x", "swap"],
+    seed=SEED,  # fixed fake-backend properties, so the layout is reproducible
+)
+
+pairs_aa = [(p, p + 1) for p in range(norb - 1)]
+pass_manager, pairs_ab = ffsim.qiskit.generate_lucj_pass_manager(
+    layout_backend,
+    norb,
+    connectivity="square",
+    interaction_pairs=(pairs_aa, None),
+    optimization_level=3,
+    seed_transpiler=SEED,
+)
+print(f"alpha-beta interaction pairs chosen for the layout: {pairs_ab}")
+
+ucj_op = ffsim.UCJOpSpinBalanced.from_t_amplitudes(
+    t2,
+    t1=t1,
+    n_reps=1,
+    interaction_pairs=(pairs_aa, pairs_ab),
+    optimize=True,
+    options={"maxiter": 1000},
+)
+
+qubits = QuantumRegister(2 * norb, "q")
+circuit = QuantumCircuit(qubits)
+circuit.append(ffsim.qiskit.PrepareHartreeFockJW(norb, nelec), qubits)
+circuit.append(ffsim.qiskit.UCJOpSpinBalancedJW(ucj_op), qubits)
+circuit.measure_all()
+```
+
+```text
+alpha-beta interaction pairs chosen for the layout: [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11)]
+```
+
+### Step 2: Optimize problem for quantum hardware execution
+
+The pass manager from the previous step is already specialized for the LUCJ ansatz and the backend. Run it to transpile the circuit.
+
+```python
+isa_circuit = pass_manager.run(circuit)
+print(
+    f"ISA gate counts on the representative square layout: {dict(isa_circuit.count_ops())}"
+)
+```
+
+```text
+ISA gate counts on the representative square layout: {'xx_plus_yy': 202, 'cp': 34, 'p': 24, 'measure': 24, 'x': 10, 'barrier': 1}
+```
+
+### Step 3: Execute using Qiskit primitives
+
+Run the circuit to collect occupation-number bitstrings. They are candidate Slater determinants for the classical SQD calculation, not molecular energies. This example uses the noiseless [`StatevectorSampler`](https://docs.quantum.ibm.com/api/qiskit/qiskit.primitives.StatevectorSampler).
+
+:::tip[Faster sampling for tests]
+
+For quick tests, you can replace `StatevectorSampler` with `FfsimSampler` from ffsim, which samples the LUCJ state directly in the fermionic Hilbert space and is much faster than a qubit statevector simulation. Because ffsim simulates the LUCJ gates directly, pass the logical `circuit` instead of the transpiled `isa_circuit`:
+
+```python noexec
+sampler = ffsim.qiskit.FfsimSampler(default_shots=shots, seed=rng)
+job = sampler.run([circuit])
+```
+
+The two samplers draw different bitstrings, so the downstream energies and subspace dimensions change slightly.
+
+:::
+
+*The next cell takes about 4 minutes to run on a laptop.*
+
+```python
+shots = 100_000
+
+sampler = StatevectorSampler(seed=rng)
+job = sampler.run([isa_circuit], shots=shots)
+
+primitive_result = job.result()
+pub_result = primitive_result[0]
+bit_array = pub_result.data.meas
+
+n_unique_samples = len(bit_array.get_counts())
+print(
+    f"collected {shots:,} shots across {n_unique_samples:,} unique bitstrings"
+)
+```
+
+```text
+collected 100,000 shots across 622 unique bitstrings
+```
+
+### Step 4: Post-process and return result in desired classical format
+
+#### Recover the ground state
+
+The [`diagonalize_fermionic_hamiltonian`](https://docs.quantum.ibm.com/api/qiskit-addon-sqd/fermion#diagonalize_fermionic_hamiltonian) function runs S-CORE on the sampled configurations. Each iteration has the following steps:
+
+1. Repair samples to have the correct particle number.
+2. Postselect the samples, and subsample them into batches.
+3. Diagonalize the Hamiltonian in each batch, and select the lowest-energy result.
+4. Update the average orbital occupancies.
+
+The iterations stop when the energy and the occupancies converge. The final selected configuration interaction (selected-CI) state, `sci_state`, is the ground-state SQD wavefunction, which is the starting point for the excited-state calculations.
+
+```python
+samples_per_batch = 500
+num_batches = 10
+max_iterations = 5
+energy_tol = 1e-6
+occupancies_tol = 1e-3
+carryover_threshold = 1e-4
+max_cycle = 200
+
+energy_history = []
+
+def sqd_callback(results):
+    best = min(results, key=lambda r: r.energy)
+    energy_history.append(best.energy + e_core)
+    n_a, n_b = len(best.sci_state.ci_strs_a), len(best.sci_state.ci_strs_b)
+    print(
+        f"  [S-CORE] iter {len(energy_history):>2}: E = {best.energy + e_core:.6f} Ha "
+        f"(subspace {n_a} x {n_b} = {n_a * n_b:,})"
+    )
+
+sqd_result = diagonalize_fermionic_hamiltonian(
+    h1e,
+    h2e,
+    bit_array,
+    samples_per_batch=samples_per_batch,
+    norb=norb,
+    nelec=nelec,
+    num_batches=num_batches,
+    max_iterations=max_iterations,
+    energy_tol=energy_tol,
+    occupancies_tol=occupancies_tol,
+    carryover_threshold=carryover_threshold,
+    sci_solver=partial(solve_sci_batch, spin_sq=0.0, max_cycle=max_cycle),
+    symmetrize_spin=True,
+    initial_occupancies=(
+        np.array([1] * na + [0] * (norb - na)),
+        np.array([1] * nb + [0] * (norb - nb)),
+    ),
+    callback=sqd_callback,
+    seed=rng,
+)
+
+sci_state = sqd_result.sci_state
+n_alpha_sqd, n_beta_sqd = len(sci_state.ci_strs_a), len(sci_state.ci_strs_b)
+D_sqd = n_alpha_sqd * n_beta_sqd
+print(
+    f"SQD ground state: alpha={n_alpha_sqd} beta={n_beta_sqd} -> D = {D_sqd:,};  "
+    f"E_GS = {sqd_result.energy + e_core:.6f} Ha"
+)
+```
+
+```text
+[S-CORE] iter  1: E = -108.941917 Ha (subspace 122 x 122 = 14,884)
+  [S-CORE] iter  2: E = -108.942100 Ha (subspace 128 x 128 = 16,384)
+  [S-CORE] iter  3: E = -108.942105 Ha (subspace 129 x 129 = 16,641)
+  [S-CORE] iter  4: E = -108.942105 Ha (subspace 132 x 132 = 17,424)
+SQD ground state: alpha=132 beta=132 -> D = 17,424;  E_GS = -108.942105 Ha
+```
+
+#### Define the target states
+
+`TARGET_STATES` lists the states to find. The helper functions label a root with total spin $S$ when its $\langle \hat S^2\rangle$ is within `spin_tol` of the target value $S(S+1)$.
+
+```python
+TARGET_STATES = {
+    "S0": {"spin": 0.0, "index": 0},
+    "T1": {"spin": 1.0, "index": 0},
+    "S1": {"spin": 0.0, "index": 1},
+}
+GAP_SPECS = [("S0", "T1"), ("S0", "S1")]
+STATE_ORDER = list(TARGET_STATES)
+spin_tol = 0.25
+
+def spin2_from_spin(spin: float) -> float:
+    """Return the exact S(S+1) eigenvalue for total spin S."""
+    return float(spin * (spin + 1.0))
+
+def select_root(states, spin: float, index: int = 0, spin_tol: float = 0.25):
+    """Return the requested energy-ordered root within a target-spin window."""
+    target_spin2 = spin2_from_spin(spin)
+    accepted = sorted(
+        (
+            state
+            for state in states
+            if abs(state["spin2"] - target_spin2) <= spin_tol
+        ),
+        key=lambda state: state["energy"],
+    )
+    return accepted[index] if len(accepted) > index else None
+
+def label_states(candidate_pools, target_states, *, spin_tol: float = 0.25):
+    """Label arbitrary requested spin states from candidate pools keyed by total spin S."""
+    labeled = {}
+    for label, spec in target_states.items():
+        spin = float(spec["spin"])
+        pool = candidate_pools.get(spin, [])
+        labeled[label] = select_root(
+            pool,
+            spin=spin,
+            index=int(spec["index"]),
+            spin_tol=spin_tol,
+        )
+    return labeled
+
+def report_missing_states(labeled, target_states, *, context=""):
+    """Log any requested state that was not found, and return the missing labels."""
+    missing = [label for label in target_states if labeled.get(label) is None]
+    if missing:
+        log(
+            f"{context}: requested states {missing} not found. Continuing without them; "
+            "they are reported as 'not found'. Increase the root schedule or adjust "
+            "the spin tolerance to find them."
+        )
+    return missing
+```
+
+#### Compute the exact active-space reference
+
+The full $M_S=0$ determinant space of this active space is small enough to diagonalize classically:
+
+$$
+D_{\mathrm{full}}=\binom{12}{5}\binom{12}{5}=627{,}264.
+$$
+
+This FCI calculation is the complete active space configuration interaction (CASCI) reference for the fixed frozen-core RHF orbitals and integrals. The solver returns the lowest roots in order of energy, without singlet or triplet labels, so the helper function computes $\langle \hat S^2\rangle$ for each root to identify the target states.
+
+*The next cell takes approximately one minute to run on a laptop.*
+
+```python
+def casci_reference(
+    h1e,
+    h2e,
+    norb,
+    nelec,
+    e_core,
+    *,
+    target_states,
+    root_schedule=(12, 20, 32),
+    spin_tol: float = 0.25,
+    label: str = "CASCI reference",
+):
+    """Exact active-space (CASCI/FCI) roots, labeled afterwards by <S^2>.
+
+    The number of roots is increased through root_schedule until every requested
+    state is found. States still missing afterwards are logged and returned as None.
+    """
+    spins = sorted({float(spec["spin"]) for spec in target_states.values()})
+    states, labeled = [], {}
+
+    for nroots in root_schedule:
+        log(f"{label}: FCI with {nroots} roots")
+        solver = pyscf.fci.direct_spin1.FCI()
+        solver.max_memory = (
+            pyscf.lib.current_memory()[0] + pyscf.lib.param.MAX_MEMORY
+        )  # default budget on top of current usage
+        e_roots, ci_roots = solver.kernel(
+            h1e, h2e, norb, nelec, nroots=nroots
+        )
+        e_roots = np.atleast_1d(e_roots)
+        if len(e_roots) == 1 and not isinstance(ci_roots, (list, tuple)):
+            ci_roots = [ci_roots]
+        else:
+            ci_roots = list(ci_roots)
+
+        converged = np.atleast_1d(np.asarray(solver.converged, dtype=bool))
+        if not converged.all():
+            warnings.warn(
+                f"{label}: FCI did not converge for roots "
+                f"{np.flatnonzero(~converged).tolist()}.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+        states = [
+            {
+                "energy": float(energy) + e_core,
+                "spin2": float(
+                    pyscf.fci.spin_op.spin_square0(ci_vec, norb, nelec)[0]
+                ),
+                "root_index": root_index,
+            }
+            for root_index, (energy, ci_vec) in enumerate(
+                zip(e_roots, ci_roots)
+            )
+        ]
+        labeled = label_states(
+            {spin: states for spin in spins}, target_states, spin_tol=spin_tol
+        )
+        if all(
+            labeled[state_label] is not None for state_label in target_states
+        ):
+            return states, labeled
+
+    report_missing_states(
+        labeled,
+        target_states,
+        context=f"{label} (root_schedule={tuple(root_schedule)})",
+    )
+    return states, labeled
+
+ref_states, casci_ref = casci_reference(
+    h1e,
+    h2e,
+    norb,
+    nelec,
+    e_core,
+    target_states=TARGET_STATES,
+    root_schedule=(12, 20, 32),
+    spin_tol=spin_tol,
+)
+
+print("CASCI reference")
+for label in STATE_ORDER:
+    state = casci_ref[label]
+    if state is None:
+        print(f"  {label}: not found")
+    else:
+        print(
+            f"  {label}: E = {state['energy']:.6f} Ha, <S^2> = {state['spin2']:.6f}"
+        )
+```
+
+```text
+[19:54:35] CASCI reference: FCI with 12 roots
+CASCI reference
+  S0: E = -108.945568 Ha, <S^2> = 0.000000
+  T1: E = -108.588691 Ha, <S^2> = 2.000000
+  S1: E = -108.537880 Ha, <S^2> = 0.000000
+```
+
+#### Compute excited states with multi-root SQD
+
+Multi-root SQD keeps the determinants of the SQD ground state, and diagonalizes the projected Hamiltonian for several roots:
+
+$$
+H_{\mathrm{SQD}} c_\mu = E_\mu c_\mu .
+$$
+
+If the roots don't include every target state, the `solve_until_targets_found` helper function repeats the calculation with the next number of roots in `root_schedule`. A state that is still missing after the last entry is reported as not found in the tables and plots. The helper function also issues a warning if the Davidson solver doesn't converge for every root.
+
+<Admonition type="caution" title="Request enough roots">
+The solver starts from as many low-energy determinants as there are requested roots. With too few roots, it can miss a state of a different symmetry, even when every root converges.
+</Admonition>
+
+```python
+def diagonalize_multiroot(
+    ci_strs_a,
+    ci_strs_b,
+    h1e,
+    h2e,
+    norb,
+    nelec,
+    e_core,
+    *,
+    nroots: int,
+    max_cycle: int = 200,
+    max_space: int = 200,
+    verbose: int = 0,
+    label: str = "diagonalization",
+):
+    """Diagonalize the physical Hamiltonian in a fixed selected-CI subspace."""
+    strs_a = np.unique(np.asarray(ci_strs_a))
+    strs_b = np.unique(np.asarray(ci_strs_b))
+    dim = len(strs_a) * len(strs_b)
+
+    log(
+        f"{label}: Davidson start "
+        f"(nroots={nroots}, dim={len(strs_a):,} x {len(strs_b):,} = {dim:,})"
+    )
+    t0 = time.time()
+
+    myci = selected_ci.SCI()
+    myci.max_cycle = max_cycle
+    myci.max_space = max_space
+    myci.verbose = verbose
+
+    energies, civecs = selected_ci.kernel_fixed_space(
+        myci,
+        h1e,
+        h2e,
+        norb,
+        nelec,
+        ci_strs=(strs_a, strs_b),
+        nroots=nroots,
+        max_cycle=max_cycle,
+    )
+    energies = np.atleast_1d(energies)
+    if len(energies) == 1 and not isinstance(civecs, (list, tuple)):
+        civecs = [civecs]
+    else:
+        civecs = list(civecs)
+
+    # PySCF records one Davidson convergence flag per root.
+    converged = np.atleast_1d(np.asarray(myci.converged, dtype=bool))
+    if converged.size == 1 and len(energies) > 1:
+        converged = np.repeat(converged, len(energies))
+    if not converged.all():
+        warnings.warn(
+            f"{label}: Davidson did not converge for roots "
+            f"{np.flatnonzero(~converged).tolist()}. "
+            "Increase max_cycle or max_space.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
+    states = [
+        {
+            "energy": float(energy) + e_core,
+            "spin2": float(myci.spin_square(ci_vec, norb, nelec)[0]),
+            "root_index": root_index,
+            "converged": bool(conv),
+        }
+        for root_index, (energy, ci_vec, conv) in enumerate(
+            zip(energies, civecs, converged)
+        )
+    ]
+
+    log(
+        f"{label}: done in {format_seconds(time.time() - t0)} "
+        f"(lowest E = {min(state['energy'] for state in states):.6f} Ha, "
+        f"converged roots = {int(converged.sum())}/{len(converged)})"
+    )
+    return states, (len(strs_a), len(strs_b))
+
+def solve_until_targets_found(
+    ci_strs_a,
+    ci_strs_b,
+    h1e,
+    h2e,
+    norb,
+    nelec,
+    e_core,
+    *,
+    target_states,
+    root_schedule=(12, 20, 32),
+    spin_tol: float = 0.25,
+    max_cycle: int = 200,
+    max_space: int = 200,
+    label: str = "diagonalization",
+):
+    """Increase nroots until all requested spin-labeled states are present.
+
+    States still missing after the last entry of root_schedule are logged and
+    returned as None, so the workflow continues without them.
+    """
+    spins = sorted({float(spec["spin"]) for spec in target_states.values()})
+    states = []
+    labeled = None
+    dims = None
+
+    for nroots in root_schedule:
+        states, dims = diagonalize_multiroot(
+            ci_strs_a,
+            ci_strs_b,
+            h1e,
+            h2e,
+            norb,
+            nelec,
+            e_core,
+            nroots=nroots,
+            max_cycle=max_cycle,
+            max_space=max_space,
+            label=f"{label} ({nroots} roots)",
+        )
+        candidate_pools = {spin: states for spin in spins}
+        labeled = label_states(
+            candidate_pools, target_states, spin_tol=spin_tol
+        )
+        if all(
+            labeled[state_label] is not None for state_label in target_states
+        ):
+            return states, labeled, dims, nroots
+
+    report_missing_states(
+        labeled,
+        target_states,
+        context=f"{label} (root_schedule={tuple(root_schedule)})",
+    )
+    return states, labeled, dims, root_schedule[-1]
+
+def print_roots(states, target_states, *, spin_tol: float = 0.25):
+    """Print physical roots and the target-spin windows they satisfy."""
+    target_spins = sorted(
+        {float(spec["spin"]) for spec in target_states.values()}
+    )
+    rows = []
+    for state in states:
+        matches = [
+            f"S={spin:g}"
+            for spin in target_spins
+            if abs(state["spin2"] - spin2_from_spin(spin)) <= spin_tol
+        ]
+        rows.append(
+            [
+                state["root_index"],
+                f"{state['energy']:.6f}",
+                f"{state['spin2']:.4f}",
+                ", ".join(matches) if matches else "--",
+            ]
+        )
+    _print_simple_table(
+        ["root", "E [Ha]", "<S^2>", "matched target spin"], rows
+    )
+```
+
+```python
+solver_max_space = 200
+SMALL_ROOT_SCHEDULE = (12, 20, 32)
+
+sqd_roots, sqd_states, _, sqd_nroots_used = solve_until_targets_found(
+    sci_state.ci_strs_a,
+    sci_state.ci_strs_b,
+    h1e,
+    h2e,
+    norb,
+    nelec,
+    e_core,
+    target_states=TARGET_STATES,
+    root_schedule=SMALL_ROOT_SCHEDULE,
+    spin_tol=spin_tol,
+    max_space=solver_max_space,
+    label="multi-root SQD",
+)
+
+print(f"\nMulti-root SQD candidate roots ({sqd_nroots_used} requested)")
+print_roots(sqd_roots, TARGET_STATES, spin_tol=spin_tol)
+```
+
+```text
+[19:55:16] multi-root SQD (12 roots): Davidson start (nroots=12, dim=132 x 132 = 17,424)
+[19:55:18] multi-root SQD (12 roots): done in 1.5s (lowest E = -108.942139 Ha, converged roots = 12/12)
+
+Multi-root SQD candidate roots (12 requested)
+  root | E [Ha]      | <S^2>  | matched target spin
+  -----+-------------+--------+--------------------
+  0    | -108.942139 | 0.0027 | S=0                
+  1    | -108.567173 | 2.0020 | S=1                
+  2    | -108.561636 | 2.0009 | S=1                
+  3    | -108.554155 | 2.0019 | S=1                
+  4    | -108.516778 | 0.0125 | S=0                
+  5    | -108.511693 | 0.0162 | S=0                
+  6    | -108.509500 | 2.0018 | S=1                
+  7    | -108.507824 | 2.0021 | S=1                
+  8    | -108.485095 | 2.0021 | S=1                
+  9    | -108.482653 | 2.0008 | S=1                
+  10   | -108.476438 | 2.0013 | S=1                
+  11   | -108.464881 | 0.0064 | S=0
+```
+
+#### Construct the extended space
+
+Ext-SQD enlarges the determinant space before the excited-state diagonalization.
+
+##### Select the seed determinants
+
+The recovered SQD ground state is
+
+$$
+|\tilde\Phi_0\rangle=\sum_x c_x |x\rangle.
+$$
+
+Keep determinant $x$ as a seed when $|c_x|^2 > w_{\mathrm{cut}}$, where `weight_cutoff` sets $w_{\mathrm{cut}}$. A smaller cutoff keeps more seeds and produces a larger extended space.
+
+The helper function also converts the CI strings from PySCF to the $[\beta|\alpha]$ bitstring convention of the SQD addon, and reports how much CI weight the seeds keep.
+
+```python
+def int_to_bits_sqd_order(x: int, norb: int) -> np.ndarray:
+    """Convert one PySCF CI-string integer to an SQD-ordered spin block."""
+    return np.array([(x >> k) & 1 for k in reversed(range(norb))], dtype=bool)
+
+def cut_sqd_wavefunction(sci, weight_cutoff: float):
+    """Retain SQD determinants with |c_x|^2 > weight_cutoff."""
+    weights = np.abs(sci.amplitudes) ** 2
+    keep = np.argwhere(weights > weight_cutoff)
+
+    if keep.size == 0:
+        raise ValueError(
+            f"No SQD determinants have weight > {weight_cutoff:.1e}. "
+            "Lower weight_cutoff or improve the SQD subspace."
+        )
+
+    norb = sci.norb
+    rows = [
+        np.concatenate(
+            [
+                int_to_bits_sqd_order(int(sci.ci_strs_b[j]), norb),
+                int_to_bits_sqd_order(int(sci.ci_strs_a[i]), norb),
+            ]
+        )
+        for i, j in keep
+    ]
+    seeds = np.unique(np.asarray(rows, dtype=bool), axis=0)
+
+    diagnostics = {
+        "weight_cutoff": weight_cutoff,
+        "n_retained": int(keep.shape[0]),
+        "retained_weight": float(weights[weights > weight_cutoff].sum()),
+        "total_weight": float(weights.sum()),
+    }
+    return seeds, diagnostics
+```
+
+```python
+weight_cutoff = 0.5 * 1e-3
+
+seeds, cut_diagnostics = cut_sqd_wavefunction(sci_state, weight_cutoff)
+
+print(
+    f"retained {seeds.shape[0]:,} unique seed rows "
+    f"with weight > {weight_cutoff:.0e}"
+)
+print(
+    f"retained CI weight = {cut_diagnostics['retained_weight']:.6f} "
+    f"of {cut_diagnostics['total_weight']:.6f}"
+)
+```
+
+```text
+retained 17 unique seed rows with weight > 5e-04
+retained CI weight = 0.984814 of 1.000000
+```
+
+##### Build the single- and double-excitation transitions
+
+In the SQD addon, a transition is a row of symbols that act on the $2M$ spin-orbital columns of a bitstring, where $M$ is the number of spatial orbitals:
+
+- `I` leaves a spin orbital unchanged.
+- `+` creates an electron in that spin orbital.
+- `-` annihilates an electron from that spin orbital.
+
+A single excitation contains one `+` and one `-` in the same spin block. A same-spin double excitation contains two `+` and two `-` symbols in the same spin block.
+
+For example, with $M=4$, columns 0 to 3 are the $\beta$ block and columns 4 to 7 are the $\alpha$ block. In each block, the leftmost column is the highest orbital. The transition `+-IIIIII` moves an electron from column 1 to column 0, and `-+IIIIII` is its reverse. Both directions are included because a row acts only on determinants in which its `-` columns are occupied and its `+` columns are empty. A same-spin double needs four distinct columns, so the $\beta$ block has six double rows, where the last three rows are the reverses of the first three:
+
+```text
+++--IIII   : columns (2,3) -> columns (0,1)
++-+-IIII   : columns (1,3) -> columns (0,2)
++--+IIII   : columns (1,2) -> columns (0,3)
+-++-IIII   : columns (0,3) -> columns (1,2)
+-+-+IIII   : columns (0,2) -> columns (1,3)
+--++IIII   : columns (0,1) -> columns (2,3)
+```
+
+The following helper function builds every single and same-spin double row in both spin blocks.
+
+```python
+def build_sd_transitions(norb: int):
+    """Build same-spin single and double transition rows in SQD bit ordering."""
+    single_rows = []
+    double_rows = []
+
+    for offset in (0, norb):
+        for p in range(norb):
+            for q in range(norb):
+                if p == q:
+                    continue
+                row = ["I"] * (2 * norb)
+                row[offset + p] = "+"
+                row[offset + q] = "-"
+                single_rows.append(tuple(row))
+
+        for a, b in combinations(range(norb), 2):
+            for i, j in combinations(range(norb), 2):
+                if len({a, b, i, j}) < 4:
+                    continue
+                row = ["I"] * (2 * norb)
+                row[offset + a] = "+"
+                row[offset + b] = "+"
+                row[offset + i] = "-"
+                row[offset + j] = "-"
+                double_rows.append(tuple(row))
+
+    single_rows = list(dict.fromkeys(single_rows))
+    double_rows = list(dict.fromkeys(double_rows))
+
+    return np.array(
+        [list(row) for row in single_rows + double_rows],
+        dtype="<U1",
+    )
+```
+
+```python
+transitions = build_sd_transitions(norb)
+```
+
+##### Apply the transitions to the seeds
+
+The [`enlarge_batch_from_transitions`](https://docs.quantum.ibm.com/api/qiskit-addon-sqd/fermion#enlarge_batch_from_transitions) function applies every transition $\hat E_I$ to every seed $|y_k\rangle$. Applications with $\gamma_{Ik}=0$ are discarded, and duplicate determinants are removed. For larger problems, the helper function can process the seeds in batches.
+
+```python
+def assert_hamming(
+    bitstrings: np.ndarray,
+    norb: int,
+    nelec: tuple[int, int],
+    label: str = "configurations",
+) -> None:
+    """Check that every row preserves the requested alpha and beta particle numbers."""
+    if bitstrings.size == 0:
+        raise ValueError(f"{label} is empty.")
+
+    n_alpha, n_beta = nelec
+    if not np.all(bitstrings[:, :norb].sum(axis=1) == n_beta):
+        raise ValueError(
+            f"{label}: a row has the wrong beta particle number."
+        )
+    if not np.all(bitstrings[:, norb:].sum(axis=1) == n_alpha):
+        raise ValueError(
+            f"{label}: a row has the wrong alpha particle number."
+        )
+
+def extend_configs(
+    seed_bitstrings: np.ndarray,
+    transitions: np.ndarray,
+    *,
+    batch_size=None,
+):
+    """Apply the transition list once and return the deduplicated seed/image union."""
+    seeds = np.unique(seed_bitstrings, axis=0)
+
+    if batch_size is None or seeds.shape[0] <= batch_size:
+        images = enlarge_batch_from_transitions(seeds, transitions)
+        return np.unique(np.vstack([seeds, images]), axis=0)
+
+    parts = [seeds]
+    for start in range(0, seeds.shape[0], batch_size):
+        images = enlarge_batch_from_transitions(
+            seeds[start : start + batch_size],
+            transitions,
+        )
+        parts.append(np.unique(images, axis=0))
+
+    return np.unique(np.vstack(parts), axis=0)
+```
+
+```python
+extended = extend_configs(seeds, transitions, batch_size=None)
+assert_hamming(extended, norb, nelec, "extended configurations")
+
+N_img = int(extended.shape[0])
+print(f"generated determinant rows after deduplication: N_img = {N_img:,}")
+```
+
+```text
+generated determinant rows after deduplication: N_img = 6,711
+```
+
+##### Build the selected-CI product space
+
+Split each $[\beta|\alpha]$ row into its alpha and beta strings, and keep the unique strings of each spin, $\mathcal A_{\mathrm{ext}}$ and $\mathcal B_{\mathrm{ext}}$. The fixed-space selected-CI solver in PySCF doesn't diagonalize only the $N_{\mathrm{img}}$ generated determinants, which are the seeds together with their nonzero images. Instead, it uses the Cartesian product of the two sets of strings:
+
+$$
+\mathcal V_{\mathrm{ext}}=\mathcal A_{\mathrm{ext}}\times\mathcal B_{\mathrm{ext}},\qquad D_{\mathrm{ext}}=N_\alpha^{(\mathrm{ext})}N_\beta^{(\mathrm{ext})}\ge N_{\mathrm{img}}.
+$$
+
+The product space also pairs the alpha string of one generated determinant with the beta string of another, which has two consequences:
+
+- $\mathcal V_{\mathrm{ext}}$ already contains the opposite-spin double excitations of every seed (an alpha single combined with a beta single), which is why the transition list needs only same-spin doubles.
+- With `open_shell=False`, the alpha and beta string sets are the same, so $\mathcal V_{\mathrm{ext}}$ is closed under exchanging the alpha and beta strings of a determinant. This supplies spin-coupled partner determinants that the generated set alone can lack, and keeps the eigenvectors close to pure spin states, as the $\langle\hat S^2\rangle$ values in the next section show.
+
+In this example, the extended space is 58.9% of the full space ($D_{\mathrm{ext}}/D_{\mathrm{full}}$), so Ext-SQD is a truncated calculation. If you lower $w_{\mathrm{cut}}$, the ratio moves toward 100%, where Ext-SQD reproduces CASCI exactly.
+
+```python
+strs_a_ext, strs_b_ext = bitstring_matrix_to_ci_strs(
+    extended,
+    open_shell=False,
+)
+strs_a_ext = np.unique(strs_a_ext)
+strs_b_ext = np.unique(strs_b_ext)
+
+n_alpha_ext = len(strs_a_ext)
+n_beta_ext = len(strs_b_ext)
+D_ext = n_alpha_ext * n_beta_ext
+
+print(f"SQD solver dimension: {D_sqd:,}")
+print(f"generated rows N_img: {N_img:,}")
+print(f"Ext-SQD alpha strings: {n_alpha_ext:,}")
+print(f"Ext-SQD beta strings:  {n_beta_ext:,}")
+print(f"Ext-SQD solver dimension: {D_ext:,}")
+print(f"full M_S=0 active-space dimension: {D_full:,}")
+
+print(f"fraction of the full space: D_ext / D_full = {D_ext / D_full:.1%}")
+```
+
+```text
+SQD solver dimension: 17,424
+generated rows N_img: 6,711
+Ext-SQD alpha strings: 608
+Ext-SQD beta strings:  608
+Ext-SQD solver dimension: 369,664
+full M_S=0 active-space dimension: 627,264
+fraction of the full space: D_ext / D_full = 58.9%
+```
+
+#### Diagonalize the extended space
+
+Repeat the [multi-root diagonalization](#compute-excited-states-with-multi-root-sqd) in the extended space. The physical Hamiltonian is unchanged, but the variational space is larger.
+
+```python
+ext_roots, ext_states, _, ext_nroots_used = solve_until_targets_found(
+    strs_a_ext,
+    strs_b_ext,
+    h1e,
+    h2e,
+    norb,
+    nelec,
+    e_core,
+    target_states=TARGET_STATES,
+    root_schedule=SMALL_ROOT_SCHEDULE,
+    spin_tol=spin_tol,
+    max_space=solver_max_space,
+    label="Ext-SQD",
+)
+
+print(f"\nExt-SQD candidate roots ({ext_nroots_used} requested)")
+print_roots(ext_roots, TARGET_STATES, spin_tol=spin_tol)
+```
+
+```text
+[19:55:18] Ext-SQD (12 roots): Davidson start (nroots=12, dim=608 x 608 = 369,664)
+[19:55:39] Ext-SQD (12 roots): done in 20.9s (lowest E = -108.945559 Ha, converged roots = 12/12)
+
+Ext-SQD candidate roots (12 requested)
+  root | E [Ha]      | <S^2>  | matched target spin
+  -----+-------------+--------+--------------------
+  0    | -108.945559 | 0.0000 | S=0                
+  1    | -108.588648 | 2.0000 | S=1                
+  2    | -108.588648 | 2.0000 | S=1                
+  3    | -108.559651 | 2.0000 | S=1                
+  4    | -108.537838 | 0.0000 | S=0                
+  5    | -108.537838 | 0.0000 | S=0                
+  6    | -108.514131 | 2.0000 | S=1                
+  7    | -108.514130 | 2.0000 | S=1                
+  8    | -108.496962 | 2.0000 | S=1                
+  9    | -108.496962 | 2.0000 | S=1                
+  10   | -108.492968 | 2.0000 | S=1                
+  11   | -108.471924 | 0.0000 | S=0
+```
+
+#### Compare the results
+
+Compare the multi-root SQD and Ext-SQD energies and gaps with the CASCI reference. The Ext-SQD space contains only 58.9% of the full $M_S=0$ determinant space, so agreement with CASCI is not guaranteed by construction. Any improvement over multi-root SQD comes from the configurations that the extension adds.
+
+The energies and gaps in this tutorial are active-space model quantities, computed for a fixed active space in a small basis set. They are not spectroscopic predictions for $\mathrm{N}_2$.
+
+```python
+result_small = {
+    "system": "N2",
+    "basis": basis,
+    "active_space": f"({n_active_elec}e,{norb}o)",
+    "logical_qubits": logical_qubits,
+    "shots": shots,
+    "n_unique_samples": n_unique_samples,
+    "n_alpha_sqd": n_alpha_sqd,
+    "n_beta_sqd": n_beta_sqd,
+    "D_sqd": D_sqd,
+    "weight_cutoff": weight_cutoff,
+    "n_retained": seeds.shape[0],
+    "retained_weight": cut_diagnostics["retained_weight"],
+    "n_generated_rows": N_img,
+    "n_alpha_ext": n_alpha_ext,
+    "n_beta_ext": n_beta_ext,
+    "D_ext": D_ext,
+    "s_core_iterations": len(energy_history),
+    "sqd": sqd_states,
+    "ext": ext_states,
+    "casci": casci_ref,
+    "sqd_roots": sqd_roots,
+    "ext_roots": ext_roots,
+    "casci_roots": ref_states,
+    "state_order": STATE_ORDER,
+    "gap_specs": GAP_SPECS,
+    "energy_history": energy_history,
+    "orbital_occupancies": sqd_result.orbital_occupancies,
+    "timings": {},
+}
+
+print_summary(result_small)
+```
+
+```text
+==============================================================================
+Calculation summary
+==============================================================================
+  quantity                     | value     
+  -----------------------------+-----------
+  system / basis               | N2 / 6-31g
+  active space                 | (10e,12o) 
+  logical qubits               | 24        
+  shots                        | 100,000   
+  unique sampled bitstrings    | 622       
+  SQD alpha / beta strings     | 132 / 132 
+  SQD solver dimension         | 17,424    
+  weight cutoff                | 5e-04     
+  retained seeds               | 17        
+  retained CI weight           | 0.984814  
+  generated rows N_img         | 6,711     
+  Ext-SQD alpha / beta strings | 608 / 608 
+  Ext-SQD solver dimension     | 369,664   
+  S-CORE iterations            | 4         
+
+Total energies
+  method  | state | E [Ha]      | <S^2> 
+  --------+-------+-------------+-------
+  CASCI   | S0    | -108.945568 | 0.0000
+  CASCI   | T1    | -108.588691 | 2.0000
+  CASCI   | S1    | -108.537880 | 0.0000
+  SQD     | S0    | -108.942139 | 0.0027
+  SQD     | T1    | -108.567173 | 2.0020
+  SQD     | S1    | -108.516778 | 0.0125
+  Ext-SQD | S0    | -108.945559 | 0.0000
+  Ext-SQD | T1    | -108.588648 | 2.0000
+  Ext-SQD | S1    | -108.537838 | 0.0000
+
+Excitation gaps (eV)
+  method  | S0->T1  | S0->S1 
+  --------+---------+--------
+  CASCI   | 9.7111  | 11.0938
+  SQD     | 10.2033 | 11.5747
+  Ext-SQD | 9.7120  | 11.0946
+==============================================================================
+```
+
+The first figure shows the SQD ground-state error at each S-CORE iteration, and the final SQD orbital occupancies. The second figure shows every computed root relative to the CASCI ground state, and the error of each excitation gap.
+
+```python
+plot_diagnostics(result_small, title_prefix="Simulator example: ")
+plot_states(result_small, title_prefix="Simulator example: ")
+```
+
+![Output of the previous code cell](/docs/images/tutorials/extended-sample-based-quantum-diagonalization/extracted-outputs/cbc41724-0.avif)
+
+![Output of the previous code cell](/docs/images/tutorials/extended-sample-based-quantum-diagonalization/extracted-outputs/cbc41724-1.avif)
+
+Multi-root SQD overestimates the excitation gaps by 0.49 eV ($S_0\to T_1$) and 0.48 eV ($S_0\to S_1$). Its subspace was recovered from samples of a ground-state circuit, so it describes the excited states less accurately than the ground state. The $T_1$ and $S_1$ energies are about 0.021 Ha above CASCI, compared with 0.003 Ha for $S_0$. Ext-SQD adds the configurations that the excited states need and reduces both gap errors to about 0.001 eV, even though its space covers only 58.9% of the full determinant space.
+## Large-scale hardware example
+
+Run the same workflow at a larger scale with samples from IBM Quantum hardware. This example stretches the $\mathrm{N}_2$ bond to 1.5 $\AA$, and uses the 6-31G basis in a frozen-core $(10e,16o)$ active space, which maps to 32 logical qubits. The full $M_S=0$ determinant space has the following dimension:
+
+$$
+D_{\mathrm{full}} = \binom{16}{5}^2 = 19{,}079{,}424.
+$$
+
+The target states are $S_0$ and $T_1$. The SQD and Ext-SQD subspace dimensions depend on the samples, the S-CORE recovery, and the weight cutoff, and can vary between runs. A hardware layout might use more physical qubits than the 32 logical qubits because of routing and ancilla qubits.
+
+As in the small example, the energies and gaps are active-space model quantities, not spectroscopic predictions. At small problem sizes like the ones in this tutorial, the same pipeline can give the same Ext-SQD energies from uniformly random bitstrings as from hardware samples. This result occurs because configuration recovery and the weight cutoff can retain the same dominant determinants.
+### Steps 1 to 4
+
+The four steps are the same as in the small example, so the following function, `run_ext_sqd_pipeline`, combines them. Only the active space, the resource parameters, and the execution backend change. The hardware job runs 100,000 shots with dynamical decoupling and measurement twirling. Set `return_intermediates=True` to also return the large determinant arrays.
+
+The function needs [saved IBM Quantum credentials](/guides/save-credentials). The LUCJ layout assumes heavy-hex connectivity, so the function selects the least-busy Heron processor, unless you set `backend_name` to another heavy-hex processor. To analyze a completed job instead of submitting a new one, set `saved_job_id`.
+
+```python
+def run_ext_sqd_pipeline(
+    *,
+    R: float = 1.0,
+    basis: str = "6-31g",
+    norb: int = 16,
+    n_frozen: int = 2,
+    n_active_elec: int = 10,
+    saved_job_id: str = "",
+    backend_name: str | None = None,
+    connectivity: str = "heavy-hex",
+    shots: int = 100_000,
+    samples_per_batch: int = 5_000,
+    num_batches: int = 10,
+    max_iterations: int = 10,
+    energy_tol: float = 1e-3,
+    occupancies_tol: float = 1e-3,
+    carryover_threshold: float = 1e-4,
+    max_cycle: int = 200,
+    weight_cutoff: float = 1e-3,
+    ext_batch_size: int = 500,
+    target_states=None,
+    root_schedule=(12, 16, 20),
+    spin_tol: float = 0.25,
+    solver_max_space: int = 100,
+    run_casci: bool = False,
+    casci_root_schedule=(12,),
+    return_intermediates: bool = False,
+    seed=None,
+) -> dict:
+    """Run ground-state SQD (S-CORE), multi-root SQD, Ext-SQD, and an optional CASCI reference."""
+    target_states = TARGET_STATES if target_states is None else target_states
+
+    generator = np.random.default_rng(SEED) if seed is None else seed
+    t_total = time.time()
+
+    nelec = (n_active_elec // 2, n_active_elec // 2)
+    na, nb = nelec
+    active = range(n_frozen, n_frozen + norb)
+    logical_qubits = 2 * norb
+
+    # ------------------------------ Step 1 ------------------------------
+    log(
+        f"[Step 1] N2 R={R} A, basis={basis}, "
+        f"({n_active_elec}e,{norb}o) -> {logical_qubits} logical qubits"
+    )
+    molecule = pyscf.gto.Mole()
+    molecule.build(
+        atom=[["N", (0, 0, 0)], ["N", (0, 0, R)]],
+        basis=basis,
+        symmetry="Dooh",
+        verbose=0,
+    )
+    mean_field = pyscf.scf.RHF(molecule).run()
+
+    casci = pyscf.mcscf.CASCI(mean_field, norb, n_active_elec)
+    mo = casci.sort_mo(active, base=0)
+    h1e, e_core = casci.get_h1cas(mo)
+    h2e = pyscf.ao2mo.restore(1, casci.get_h2cas(mo), norb)
+
+    ccsd = pyscf.cc.CCSD(
+        mean_field,
+        frozen=[i for i in range(molecule.nao_nr()) if i not in active],
+        mo_coeff=mo,
+    ).run()
+
+    # Choose the IBM Quantum backend before generating the LUCJ pass manager.
+    # least_busy must pick a processor family with the assumed connectivity.
+    processor_family = {"heavy-hex": "Heron", "square": "Nighthawk"}[
+        connectivity
+    ]
+    service = QiskitRuntimeService()
+    job = None
+    if saved_job_id:
+        job = service.job(saved_job_id)
+        backend = job.backend()
+    else:
+        backend = (
+            service.backend(backend_name)
+            if backend_name
+            else service.least_busy(
+                operational=True,
+                simulator=False,
+                min_num_qubits=2 * norb,
+                filters=lambda b: b.processor_type["family"]
+                == processor_family,
+            )
+        )
+
+    # ------------------------------ Step 2 ------------------------------
+    pairs_aa = [(p, p + 1) for p in range(norb - 1)]
+    pass_manager, pairs_ab = ffsim.qiskit.generate_lucj_pass_manager(
+        backend,
+        norb,
+        connectivity=connectivity,
+        interaction_pairs=(pairs_aa, None),
+        optimization_level=3,
+        seed_transpiler=SEED,
+    )
+
+    ucj_op = ffsim.UCJOpSpinBalanced.from_t_amplitudes(
+        ccsd.t2,
+        t1=ccsd.t1,
+        n_reps=1,
+        interaction_pairs=(pairs_aa, pairs_ab),
+        optimize=True,
+        options={"maxiter": 1000},
+    )
+
+    qubits = QuantumRegister(2 * norb, "q")
+    circuit = QuantumCircuit(qubits)
+    circuit.append(ffsim.qiskit.PrepareHartreeFockJW(norb, nelec), qubits)
+    circuit.append(ffsim.qiskit.UCJOpSpinBalancedJW(ucj_op), qubits)
+    circuit.measure_all()
+
+    # ------------------------------ Step 3 ------------------------------
+    t0 = time.time()
+
+    if job is None:
+        isa_circuit = pass_manager.run(circuit)
+        sampler = Sampler(mode=backend)
+        sampler.options.dynamical_decoupling.enable = True
+        sampler.options.dynamical_decoupling.sequence_type = "XpXm"
+        sampler.options.twirling.enable_measure = True
+        sampler.options.environment.job_tags = ["TUT_ESS"]
+        job = sampler.run([isa_circuit], shots=shots)
+        log(f"[Step 3] submitted job {job.job_id()} on {backend.name}")
+    else:
+        log(f"[Step 3] retrieving saved job on {backend.name}")
+
+    bit_array = job.result()[0].data.meas
+
+    if bit_array.num_bits != 2 * norb:
+        raise ValueError(
+            f"Sampled bit array has {bit_array.num_bits} bits; expected {2 * norb}."
+        )
+
+    n_unique_samples = len(bit_array.get_counts())
+    t_sampling = time.time() - t0
+    log(f"[Step 3] {n_unique_samples:,} unique bitstrings")
+
+    # ------------------------------ Step 4 ------------------------------
+    energy_history = []
+
+    def sqd_callback(results):
+        best = min(results, key=lambda result: result.energy)
+        energy_history.append(best.energy + e_core)
+        n_a = len(best.sci_state.ci_strs_a)
+        n_b = len(best.sci_state.ci_strs_b)
+        log(
+            f"[Step 4] S-CORE iter {len(energy_history):>2}: "
+            f"E = {best.energy + e_core:.6f} Ha (D = {n_a * n_b:,})"
+        )
+
+    t0 = time.time()
+    sqd_result = diagonalize_fermionic_hamiltonian(
+        h1e,
+        h2e,
+        bit_array,
+        samples_per_batch=samples_per_batch,
+        norb=norb,
+        nelec=nelec,
+        num_batches=num_batches,
+        max_iterations=max_iterations,
+        energy_tol=energy_tol,
+        occupancies_tol=occupancies_tol,
+        carryover_threshold=carryover_threshold,
+        sci_solver=partial(solve_sci_batch, spin_sq=0.0, max_cycle=max_cycle),
+        symmetrize_spin=True,
+        initial_occupancies=(
+            np.array([1] * na + [0] * (norb - na)),
+            np.array([1] * nb + [0] * (norb - nb)),
+        ),
+        callback=sqd_callback,
+        seed=generator,
+    )
+    t_s_core = time.time() - t0
+
+    sci_state = sqd_result.sci_state
+    n_alpha_sqd = len(sci_state.ci_strs_a)
+    n_beta_sqd = len(sci_state.ci_strs_b)
+    D_sqd = n_alpha_sqd * n_beta_sqd
+
+    # -------------------------- Multi-root SQD --------------------------
+    t0 = time.time()
+    sqd_roots, sqd_states, _, _ = solve_until_targets_found(
+        sci_state.ci_strs_a,
+        sci_state.ci_strs_b,
+        h1e,
+        h2e,
+        norb,
+        nelec,
+        e_core,
+        target_states=target_states,
+        root_schedule=root_schedule,
+        spin_tol=spin_tol,
+        max_space=solver_max_space,
+        label="multi-root SQD",
+    )
+    t_sqd_multiroot = time.time() - t0
+
+    # ---------------------------- Ext-SQD -------------------------------
+    seeds, cut_diagnostics = cut_sqd_wavefunction(sci_state, weight_cutoff)
+    transitions = build_sd_transitions(norb)
+
+    t0 = time.time()
+    extended = extend_configs(
+        seeds,
+        transitions,
+        batch_size=ext_batch_size,
+    )
+    t_extend = time.time() - t0
+
+    assert_hamming(extended, norb, nelec, "extended configurations")
+    strs_a_ext, strs_b_ext = bitstring_matrix_to_ci_strs(
+        extended,
+        open_shell=False,
+    )
+    strs_a_ext = np.unique(strs_a_ext)
+    strs_b_ext = np.unique(strs_b_ext)
+
+    n_alpha_ext = len(strs_a_ext)
+    n_beta_ext = len(strs_b_ext)
+    D_ext = n_alpha_ext * n_beta_ext
+    N_img = int(extended.shape[0])
+
+    log(
+        f"[Ext-SQD] seeds={seeds.shape[0]:,}, "
+        f"N_img={N_img:,}, D_ext={D_ext:,}"
+    )
+
+    t0 = time.time()
+    ext_roots, ext_states, _, _ = solve_until_targets_found(
+        strs_a_ext,
+        strs_b_ext,
+        h1e,
+        h2e,
+        norb,
+        nelec,
+        e_core,
+        target_states=target_states,
+        root_schedule=root_schedule,
+        spin_tol=spin_tol,
+        max_space=solver_max_space,
+        label="Ext-SQD",
+    )
+    t_ext_multiroot = time.time() - t0
+
+    # --------------------- Optional CASCI reference ---------------------
+    timings = {
+        "sampling": t_sampling,
+        "s_core": t_s_core,
+        "sqd_multiroot": t_sqd_multiroot,
+        "extend": t_extend,
+        "ext_multiroot": t_ext_multiroot,
+    }
+    casci_roots, casci_states = None, None
+    if run_casci:
+        t0 = time.time()
+        casci_roots, casci_states = casci_reference(
+            h1e,
+            h2e,
+            norb,
+            nelec,
+            e_core,
+            target_states=target_states,
+            root_schedule=casci_root_schedule,
+            spin_tol=spin_tol,
+            label="CASCI reference",
+        )
+        timings["casci"] = time.time() - t0
+    timings["total"] = time.time() - t_total
+
+    result = {
+        "system": "N2",
+        "basis": basis,
+        "active_space": f"({n_active_elec}e,{norb}o)",
+        "logical_qubits": logical_qubits,
+        "shots": shots,
+        "n_unique_samples": n_unique_samples,
+        "n_alpha_sqd": n_alpha_sqd,
+        "n_beta_sqd": n_beta_sqd,
+        "D_sqd": D_sqd,
+        "weight_cutoff": weight_cutoff,
+        "n_retained": seeds.shape[0],
+        "retained_weight": cut_diagnostics["retained_weight"],
+        "n_generated_rows": N_img,
+        "n_alpha_ext": n_alpha_ext,
+        "n_beta_ext": n_beta_ext,
+        "D_ext": D_ext,
+        "s_core_iterations": len(energy_history),
+        "sqd": sqd_states,
+        "ext": ext_states,
+        "casci": casci_states,
+        "sqd_roots": sqd_roots,
+        "ext_roots": ext_roots,
+        "casci_roots": casci_roots,
+        "state_order": list(target_states),
+        "gap_specs": [
+            (a, b)
+            for a, b in GAP_SPECS
+            if a in target_states and b in target_states
+        ],
+        "energy_history": energy_history,
+        "orbital_occupancies": sqd_result.orbital_occupancies,
+        "timings": timings,
+    }
+
+    if return_intermediates:
+        result["intermediates"] = {
+            "sci_state": sci_state,
+            "extended": extended,
+            "strs_a_ext": strs_a_ext,
+            "strs_b_ext": strs_b_ext,
+        }
+
+    return result
+```
+
+<Admonition type="note">
+The outputs shown are from a completed `ibm_boston` job, with the optional CASCI reference turned on (`RUN_LARGE_CASCI = True`). The transpiled circuit had a two-qubit depth of 73, with 790 CZ gates. With the following settings, the cell submits a new job and skips CASCI, which needs much more time and memory.
+</Admonition>
+
+*On a laptop, SQD and Ext-SQD take approximately 18 minutes in the next cell. The optional CASCI reference adds approximately 1 hour and 16 minutes.*
+
+```python
+# Large-example configuration.
+RUN_LARGE_EXAMPLE = True
+R = 1.5  # N-N bond length in angstrom; change to study other geometries
+SAVED_JOB_ID = ""  # set to reuse a completed job
+BACKEND_NAME = None  # None selects the least-busy Heron processor
+RUN_LARGE_CASCI = False  # optional (10e,16o) classical reference; much slower and memory-intensive
+
+TARGET_STATES_HARDWARE = {
+    "S0": {"spin": 0.0, "index": 0},
+    "T1": {"spin": 1.0, "index": 0},
+}
+
+if RUN_LARGE_EXAMPLE:
+    result_large = run_ext_sqd_pipeline(
+        R=R,
+        basis="6-31g",
+        norb=16,
+        n_frozen=2,
+        n_active_elec=10,
+        saved_job_id=SAVED_JOB_ID,
+        backend_name=BACKEND_NAME,
+        shots=100_000,
+        samples_per_batch=200,
+        num_batches=3,
+        max_iterations=10,
+        weight_cutoff=1e-3,
+        ext_batch_size=500,
+        target_states=TARGET_STATES_HARDWARE,
+        root_schedule=(12, 16, 20),
+        spin_tol=spin_tol,
+        solver_max_space=100,
+        run_casci=RUN_LARGE_CASCI,
+        casci_root_schedule=(12,),
+        return_intermediates=False,
+    )
+    print("Multi-root SQD roots")
+    print_roots(
+        result_large["sqd_roots"], TARGET_STATES_HARDWARE, spin_tol=spin_tol
+    )
+    print("\nExt-SQD roots")
+    print_roots(
+        result_large["ext_roots"], TARGET_STATES_HARDWARE, spin_tol=spin_tol
+    )
+    print_summary(result_large)
+else:
+    print("Large example skipped. Set RUN_LARGE_EXAMPLE = True to run it.")
+```
+
+```text
+[19:55:39] [Step 1] N2 R=1.5 A, basis=6-31g, (10e,16o) -> 32 logical qubits
+[19:55:46] [Step 3] retrieving saved job on ibm_boston
+[19:55:47] [Step 3] 71,841 unique bitstrings
+[19:55:57] [Step 4] S-CORE iter  1: E = -108.895955 Ha (D = 17,956)
+[19:56:04] [Step 4] S-CORE iter  2: E = -108.924936 Ha (D = 39,601)
+[19:56:12] [Step 4] S-CORE iter  3: E = -108.942177 Ha (D = 64,009)
+[19:56:20] [Step 4] S-CORE iter  4: E = -108.946542 Ha (D = 78,400)
+[19:56:28] [Step 4] S-CORE iter  5: E = -108.949157 Ha (D = 104,329)
+[19:56:38] [Step 4] S-CORE iter  6: E = -108.951958 Ha (D = 129,600)
+[19:56:48] [Step 4] S-CORE iter  7: E = -108.957807 Ha (D = 152,100)
+[19:56:59] [Step 4] S-CORE iter  8: E = -108.963349 Ha (D = 171,396)
+[19:57:10] [Step 4] S-CORE iter  9: E = -108.964143 Ha (D = 197,136)
+[19:57:10] multi-root SQD (12 roots): Davidson start (nroots=12, dim=444 x 444 = 197,136)
+[19:57:36] multi-root SQD (12 roots): done in 26.1s (lowest E = -108.964242 Ha, converged roots = 12/12)
+[19:57:37] [Ext-SQD] seeds=27, N_img=25,065, D_ext=5,373,124
+[19:57:37] Ext-SQD (12 roots): Davidson start (nroots=12, dim=2,318 x 2,318 = 5,373,124)
+[20:13:22] Ext-SQD (12 roots): done in 15.8 min (lowest E = -108.979540 Ha, converged roots = 12/12)
+[20:13:22] CASCI reference: FCI with 12 roots
+Multi-root SQD roots
+  root | E [Ha]      | <S^2>  | matched target spin
+  -----+-------------+--------+--------------------
+  0    | -108.964242 | 0.0093 | S=0                
+  1    | -108.872828 | 2.0066 | S=1                
+  2    | -108.815620 | 2.0053 | S=1                
+  3    | -108.814289 | 2.0046 | S=1                
+  4    | -108.791109 | 2.0043 | S=1                
+  5    | -108.783181 | 2.0061 | S=1                
+  6    | -108.779877 | 2.0050 | S=1                
+  7    | -108.773762 | 5.9848 | --                 
+  8    | -108.765341 | 0.0133 | S=0                
+  9    | -108.751385 | 0.0135 | S=0                
+  10   | -108.750719 | 0.0128 | S=0                
+  11   | -108.741358 | 0.0333 | S=0                
+
+Ext-SQD roots
+  root | E [Ha]      | <S^2>  | matched target spin
+  -----+-------------+--------+--------------------
+  0    | -108.979540 | 0.0001 | S=0                
+  1    | -108.894893 | 2.0001 | S=1                
+  2    | -108.835023 | 2.0001 | S=1                
+  3    | -108.834901 | 2.0001 | S=1                
+  4    | -108.824699 | 2.0001 | S=1                
+  5    | -108.824699 | 2.0001 | S=1                
+  6    | -108.813792 | 2.0001 | S=1                
+  7    | -108.800824 | 5.9999 | --                 
+  8    | -108.785641 | 0.0002 | S=0                
+  9    | -108.782044 | 0.0002 | S=0                
+  10   | -108.782044 | 0.0002 | S=0                
+  11   | -108.772707 | 0.0001 | S=0                
+
+==============================================================================
+Calculation summary
+==============================================================================
+  quantity                     | value        
+  -----------------------------+--------------
+  system / basis               | N2 / 6-31g   
+  active space                 | (10e,16o)    
+  logical qubits               | 32           
+  shots                        | 100,000      
+  unique sampled bitstrings    | 71,841       
+  SQD alpha / beta strings     | 444 / 444    
+  SQD solver dimension         | 197,136      
+  weight cutoff                | 1e-03        
+  retained seeds               | 27           
+  retained CI weight           | 0.937179     
+  generated rows N_img         | 25,065       
+  Ext-SQD alpha / beta strings | 2,318 / 2,318
+  Ext-SQD solver dimension     | 5,373,124    
+  S-CORE iterations            | 9            
+  time: sampling               | 0.7s         
+  time: s_core                 | 1.4 min      
+  time: sqd_multiroot          | 26.1s        
+  time: extend                 | 0.3s         
+  time: ext_multiroot          | 15.8 min     
+  time: casci                  | 1.27 h       
+  time: total                  | 1.56 h       
+
+Total energies
+  method  | state | E [Ha]      | <S^2> 
+  --------+-------+-------------+-------
+  CASCI   | S0    | -108.979685 | 0.0000
+  CASCI   | T1    | -108.895122 | 2.0000
+  SQD     | S0    | -108.964242 | 0.0093
+  SQD     | T1    | -108.872828 | 2.0066
+  Ext-SQD | S0    | -108.979540 | 0.0001
+  Ext-SQD | T1    | -108.894893 | 2.0001
+
+Excitation gaps (eV)
+  method  | S0->T1
+  --------+-------
+  CASCI   | 2.3011
+  SQD     | 2.4875
+  Ext-SQD | 2.3034
+==============================================================================
+```
+
+#### Visualize the results
+
+The following cell plots the same figures as in the small example. Without the CASCI reference, the plots show the SQD ground-state energy and the excitation gaps instead of their errors, and the energy levels are relative to the Ext-SQD ground state.
+
+```python
+if "result_large" in globals():
+    plot_diagnostics(result_large, title_prefix="Hardware example: ")
+    plot_states(result_large, title_prefix="Hardware example: ")
+```
+
+![Output of the previous code cell](/docs/images/tutorials/extended-sample-based-quantum-diagonalization/extracted-outputs/588a9034-0.avif)
+
+![Output of the previous code cell](/docs/images/tutorials/extended-sample-based-quantum-diagonalization/extracted-outputs/588a9034-1.avif)
+
+The Ext-SQD $S_0\to T_1$ gap of 2.303 eV is within about 0.002 eV of the CASCI gap of 2.301 eV. Multi-root SQD gives 2.488 eV, an error of 0.19 eV. However, Ext-SQD uses a much larger space to reach this accuracy: 5.37 million determinants, which is 28% of the full space, compared with about 197,000 for multi-root SQD.
+## Next steps
+
+<Admonition type="tip" title="Recommendations">
+
+- [SqDRIFT algorithm for ground state estimation](/tutorials/sqdrift), which combines randomized Hamiltonian time evolution with SQD
+- [Implicit solvent calculations using Qiskit Serverless](/tutorials/implicit-solvent-calculations), which adds a solvent model to SQD
+- [Run quantum workloads with QRMI](/tutorials/run-quantum-workloads-with-qrmi), which runs SQD for $\mathrm{N}_2$ in a high-performance computing environment
+</Admonition>
+
+### Extensions to consider
+
+- **Scan the bond length.** Track how the $S_0$, $T_1$, and $S_1$ energies, the gaps, and $\langle \hat S^2\rangle$ change from equilibrium into the strongly correlated dissociation regime.
+- **Vary the weight cutoff.** Compare the number of seeds, the Ext-SQD dimension, and the energies for several values of $w_{\mathrm{cut}}$ to quantify the tradeoff between accuracy and classical cost.
+- **Change the excitations.** Build the extended space from single excitations only, or from repeated single excitations, to find which configurations matter most for the excited states.
+- **Increase the active space.** Try a larger active space, such as $(10e,26o)$, and check whether Ext-SQD still improves the excited-state energies when its space is a small fraction of the full space.
+## References
+
+1. S. Barison, J. Robledo Moreno, and M. Motta, [Quantum-centric computation of molecular excited states with extended sample-based quantum diagonalization](https://doi.org/10.1088/2058-9565/adb781), Quantum Science and Technology 10, 025034 (2025).
+2. J. Robledo-Moreno et al., [Chemistry beyond the scale of exact diagonalization on a quantum-centric supercomputer](https://doi.org/10.1126/sciadv.adu9991), Science Advances 11, eadu9991 (2025).
+3. K. M. Merz Jr. et al., [Crossing the 12,000-atom barrier with heterogeneous quantum-classical supercomputing: quantum chemistry of protein-ligand complexes](https://arxiv.org/abs/2605.01138), arXiv:2605.01138 (2026).
+
+<TutorialFeedback />
