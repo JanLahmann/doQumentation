@@ -1,0 +1,401 @@
+---
+title: "Zero-noise extrapolation with gate folding and custom extrapolation"
+sidebar_label: "Zero-noise extrapolation with gate folding and custom extrapolation"
+description: "Zero-noise extrapolation with gate folding and custom extrapolation for the latest version of Qiskit mitigation"
+notebook_path: "tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation.ipynb"
+---
+
+
+<OpenInLabBanner notebookPath="tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation.ipynb" />
+
+
+Zero-noise extrapolation (ZNE) is a technique for mitigating quantum noise in observable expectation value calculations. It works by executing a quantum circuit at increasing noise scales, taking expectation values with respect to those noise scales, and extrapolating to estimate a zero-noise expectation value. Both the noise amplification and extrapolation stages can be implemented in different ways. This guide amplifies the noise with "digital gate folding", which means that two-qubit gates are replaced with equivalent sequences of the gate and its inverse. For example, replacing a unitary $U$ with $U U^† U$ would yield a noise amplification factor of 3. You can also implement amplification with probabilistic error amplification (PEA), which needs an additional step of learning a noise model and is covered in the [probabilistic error amplification](/tools/qiskit-mitigation/guides/pea-with-noise-learning) guide. You will run on a simulation of the 156-qubit ``FakeBoston`` backend. This guide extrapolates using a couple of built-in fitting strategies (linear and exponential), and it also demonstrates how to implement your own custom fitting function.
+
+Keep in mind, while ZNE can be effective at mitigating quantum noise for a lower sampling cost than other methods, it comes with no bounds on the bias.
+
+![Gate folding](/docs/images/tools/qiskit-mitigation/zne_gate_folding.svg)
+
+The workflow is as follows:
+1. Specify a circuit and observable
+2. Compute exact expectation values using Qiskit's statevector simulator
+3. Compute noisy, unmitigated expectation values
+4. Prepare a ZNE program with digital gate folding and sample circuits of varying noise scales
+5. Extrapolate to the zero-noise limit with built-in and custom fitting functions
+6. Compare the mitigated expectation values
+### Specify a circuit and observable
+
+In this guide you will calculate the site-averaged magnetization $\langle Z \rangle_{\text{avg}} = \frac{1}{N} \sum_{i=1}^{N} \langle Z_i \rangle$ of a Trotterized transverse-field Ising model (TFIM) on a line of eight qubits of ``FakeBoston``. You will sweep several values of the strength of the transverse field and plot the magnetization as a function of the field strength. In a line topology, the two-qubit gate layers can be split into two unique layers, as the red and blue colors show in the coupling map below.
+
+```python
+# Added by doQumentation — installs the packages this notebook needs if they are missing
+import importlib.util
+
+_needed = {"IPython": "IPython", "matplotlib": "matplotlib", "numpy": "numpy", "qiskit": "qiskit", "qiskit_ibm_runtime": "qiskit-ibm-runtime", "qiskit_mitigation": "qiskit-mitigation", "scipy": "scipy"}
+_missing = [pip for module, pip in _needed.items()
+            if importlib.util.find_spec(module) is None]
+# One at a time, so a package that fails to install does not block the others
+for _pip in _missing:
+    %pip install -q {_pip}
+if not _missing:
+    print("\u2713 All required packages are installed")
+```
+
+```python
+import warnings
+
+import IPython.display
+import numpy as np
+from qiskit.circuit import Parameter, QuantumCircuit
+from qiskit.quantum_info import SparsePauliOp
+from qiskit.visualization import plot_coupling_map
+from qiskit_ibm_runtime.fake_provider import FakeBoston
+
+warnings.filterwarnings("ignore")
+
+def trotter_circuit(num_qubits, theta, layers, num_steps):
+    """Trotterized transverse-field Ising evolution: RX on every site, then a CZ layer per coupling layer."""
+    circuit = QuantumCircuit(num_qubits)
+    for _ in range(num_steps):
+        circuit.rx(theta, range(num_qubits))
+        for layer in layers:
+            circuit.barrier()
+            for edge in layer:
+                circuit.cz(*edge)
+                circuit.sdg(edge)
+            circuit.barrier()
+    return circuit
+
+backend = FakeBoston()
+
+# a line of eight connected qubits of the backend
+layout = [3, 4, 5, 6, 7, 17, 27, 26]
+num_qubits = len(layout)
+trotter_steps = 15
+virtual_line_coupling = [(i, (i + 1)) for i in range(num_qubits - 1)]
+virtual_edge_layers = [
+    virtual_line_coupling[0::2],
+    virtual_line_coupling[1::2],
+]  # two disjoint layers of CZ gates
+layout_line_coupling = [
+    (layout[edge[0]], layout[edge[1]]) for edge in virtual_line_coupling
+]
+
+theta = Parameter("theta")
+
+# The circuit acts on the qubits of the backend. The virtual circuit, on qubits 0..7, is used
+# for the exact calculation.
+virtual_circuit = trotter_circuit(
+    num_qubits, theta, virtual_edge_layers, trotter_steps
+)
+circuit = QuantumCircuit(backend.num_qubits).compose(
+    virtual_circuit, qubits=layout
+)
+
+# Parameter values: theta in [0, 0.25 pi] - values for the transverse-field sweep
+data_points = 6
+parameter_values = np.linspace(0, 0.25 * np.pi, data_points).reshape(
+    (data_points, 1)
+)
+
+# Define observables - Z on each site
+virtual_observables = [
+    SparsePauliOp("I" * (num_qubits - q - 1) + "Z" + "I" * q)
+    for q in range(num_qubits)
+]
+observables = [
+    obs.apply_layout(layout, num_qubits=backend.num_qubits)
+    for obs in virtual_observables
+]
+
+print("Edges of the same color may execute their gates simultaneously.")
+IPython.display.display(
+    plot_coupling_map(
+        num_qubits=backend.num_qubits,
+        qubit_coordinates=None,
+        coupling_map=list(backend.coupling_map.get_edges()),
+        figsize=(8, 8),
+        qubit_size=220,
+        line_width=20,
+        qubit_color=[
+            "#4CAF50" if q in layout else "#DDDDDD"
+            for q in range(backend.num_qubits)
+        ],
+        line_color=[
+            "red"
+            if edge
+            in [tuple(sorted(edge)) for edge in layout_line_coupling][0::2]
+            else "blue"
+            if edge
+            in [tuple(sorted(edge)) for edge in layout_line_coupling][1::2]
+            else "#DDDDDD"
+            for edge in list(backend.coupling_map.get_edges())
+        ],
+        font_size=90,
+    )
+)
+
+print("Visualization of 1 Trotter step")
+trotter_circuit(num_qubits, theta, virtual_edge_layers, 1).draw(
+    "mpl", scale=0.7
+)
+```
+
+```text
+Edges of the same color may execute their gates simultaneously.
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation/extracted-outputs/f1b76ce7-1.avif)
+
+```text
+Visualization of 1 Trotter step
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation/extracted-outputs/f1b76ce7-3.avif)
+
+### Compute exact expectation values using Qiskit's statevector simulator
+
+Use Qiskit's ``Statevector`` class to compute the exact expectation value of $Z_i$ on each site for every value of $\theta$.
+
+```python
+from qiskit.quantum_info import Statevector
+import matplotlib.pyplot as plt
+
+exact_evs = np.array(
+    [
+        [
+            Statevector(virtual_circuit.assign_parameters([value]))
+            .expectation_value(obs)
+            .real
+            for value in parameter_values.ravel()
+        ]
+        for obs in virtual_observables
+    ]
+)  # shape (observables, parameter values)
+
+x_vals = parameter_values.ravel() / np.pi
+fig, ax = plt.subplots(figsize=(7, 4))
+ax.plot(x_vals, exact_evs.mean(axis=0), "ko-", label="Exact")
+ax.set_xlabel(r"$\theta/\pi$")
+ax.set_ylabel(r"$\langle Z \rangle_{\text{avg}}$")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation/extracted-outputs/505c1c37-0.avif)
+
+### Compute noisy, unmitigated expectation values
+
+A ``QuantumProgram`` contains a quantum circuit and a samplex in a format suitable for the [Executor primitive](/guides/get-started-with-executor). `MitigationTask.prepare` builds a ``QuantumProgram`` from the circuit, the observables, and the parameter values, and boxes the circuit with the given boxing options. Set the ``measure_annotations`` boxing option to ``"change_basis"``, which rotates the measurements into the required bases. The program is Pauli-twirled by default, which on hardware turns coherent noise into the Pauli noise that the mitigation methods assume. `num_randomizations` sets how many twirled instances of each circuit are sampled, and `shots_per_randomization` sets how many shots each instance receives, so their product is the shot budget per circuit. The circuit spans all 156 qubits of ``FakeBoston``, but only eight of them are active, so you will pass ``trim_measurements=True`` to measure only the active qubits and the qubits in the support of the observables.
+
+A user with QPU access would execute the program with an `Executor` built from a backend of the `QiskitRuntimeService`. Here you will pass the fake backend ``FakeBoston`` to the `Executor`, which runs the program locally on a simulator with the noise model of the backend.
+
+```python
+from qiskit_ibm_runtime import Executor
+from qiskit_mitigation import MitigationTask
+
+num_randomizations = 50
+shots_per_randomization = 64
+
+boxing_options = {"measure_annotations": "change_basis"}
+
+# a local noisy simulator in place of a QPU backend
+noisy_executor = Executor(backend)
+
+task = MitigationTask()
+program = task.prepare(
+    circuit=circuit,
+    observables=observables,
+    parameters=parameter_values,
+    num_randomizations=num_randomizations,
+    shots_per_randomization=shots_per_randomization,
+    custom_boxing_options=boxing_options,
+    trim_measurements=True,
+)
+
+unmitigated_res = task.postprocess(noisy_executor.run(program).result())
+
+fig, ax = plt.subplots(figsize=(7, 4))
+ax.plot(x_vals, exact_evs.mean(axis=0), "k-", label="Exact")
+ax.errorbar(
+    x_vals,
+    np.mean(unmitigated_res.data.evs, axis=0),
+    np.mean(unmitigated_res.data.stds, axis=0),
+    fmt="o-",
+    label="Unmitigated",
+)
+ax.set_xlabel(r"$\theta/\pi$")
+ax.set_ylabel(r"$\langle Z \rangle_{\text{avg}}$")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation/extracted-outputs/e45106f4-0.avif)
+
+### Prepare a ZNE program with digital gate folding and sample circuits of varying noise scales
+
+Prepare a ZNE program containing circuits of increasing noise scales. Each noise factor represents the multiple of entangling gates that the circuit contains (noise factor of ``3.0`` holds three times more entangling gates than the original circuit). Each noise factor's circuit is twirled with the same number of randomizations and shots as the unmitigated program.
+
+```python
+from qiskit_mitigation import GateFolding
+
+task_gf = GateFolding()
+program_zne = task_gf.prepare(
+    circuit=circuit,
+    observables=observables,
+    parameters=parameter_values,
+    num_randomizations=num_randomizations,
+    shots_per_randomization=shots_per_randomization,
+    custom_boxing_options=boxing_options,
+    noise_factors=[1, 3, 5],  # ZNE option
+    trim_measurements=True,
+)
+```
+
+Draw the first Trotter step of the twirled template with noise factor 1 and with noise factor 3 to visualize the amplification. For noise factor 3.0, every layer of the circuit is replaced by the layer, its inverse, and the layer again.
+
+```python
+def first_trotter_step(template, noise_factor):
+    """The template up to the closing barrier of its first Trotter step (two layers, each folded ``noise_factor`` times)."""
+    toy = template.copy_empty_like()
+    for instruction in template.data:
+        toy.append(instruction)
+        if (
+            instruction.operation.name == "barrier"
+            and instruction.operation.label.split("@")[0]
+            == f"R{2 * noise_factor - 1}"
+        ):
+            break
+    return toy
+
+IPython.display.display(
+    first_trotter_step(program_zne.items[0].circuit, 1).draw(
+        "mpl", scale=0.7, plot_barriers=False, idle_wires=False
+    )
+)
+first_trotter_step(program_zne.items[1].circuit, 3).draw(
+    "mpl", fold=-1, plot_barriers=False, idle_wires=False
+)
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation/extracted-outputs/ad956ee7-0.avif)
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation/extracted-outputs/ad956ee7-1.avif)
+
+Finally, run the program on the noisy simulator. Its results feed the extrapolation in the next step.
+
+```python
+job_zne_results = noisy_executor.run(program_zne).result()
+```
+
+### Extrapolate to the zero-noise limit with built-in and custom fitting functions
+
+Now that you have data for each noise scale, you can fit a function to the data and extrapolate back to the zero-noise value to estimate an expectation value of the noise-free observable. There are many ways to fit data, and the right choice of function depends on the nature of the data being sampled. ``GateFolding.postprocess`` provides several built-in extrapolation functions, including ``linear``, ``exponential``, and ``double_exponential``. The `postprocess` method takes a list of extrapolation methods, evaluates them in order, and returns the first value with physically-valid values and finite variance. This means the order in which you specify the extrapolators has a big impact on which extrapolator is chosen. Submitting ``fallback`` as an extrapolator means if no valid answers were found, the expectation value of the smallest noise factor will be chosen and returned. If ``fallback`` is not submitted and no extrapolator yields a physically-valid value, the result with the smallest ``std`` is returned. Under Pauli noise an observable decays exponentially with the noise factor, so with 30 layers (15 Trotter steps, 2 layers per step) of entangling gates the exponential extrapolator is the natural choice; you can also extrapolate linearly, which is a common choice when the decay is small.
+
+To use a custom fitting function, pass the `"custom"` extrapolator together with a `custom_fit` tuple containing the fitting function, a list with an initial guess for each of its parameters, and bounds. These are forwarded to ``scipy.optimize.curve_fit``. Post-processing can be repeated with different extrapolators without re-executing the program. Here you use a custom square-root fitting function. To visualize the extrapolation, plot the site-averaged magnetization calculated at each noise factor for $\theta = 0.15\pi$, the three fits, and the site average of the extrapolated expectation values at the zero-noise point. The three data points look nearly linear, yet the linear extrapolation lands visibly below the exact value. As predicted, the exponential fit most-effectively estimates the noiseless expectation value.
+
+```python
+from scipy.optimize import curve_fit
+
+zne_mitigated_exp = task_gf.postprocess(
+    job_zne_results, extrapolator=["exponential", "linear"]
+)
+zne_mitigated_lin = task_gf.postprocess(
+    job_zne_results, extrapolator=["linear"]
+)
+
+def sqrt_fit(x, a, b):
+    return a * np.sqrt(x) + b
+
+custom_fit = (sqrt_fit, [1.0, 1.0], (-np.inf, np.inf))
+zne_mitigated_custom = task_gf.postprocess(
+    job_zne_results,
+    extrapolator=["custom", "exponential", "linear"],
+    custom_fit=custom_fit,
+)
+
+# The result holds the expectation value at each noise factor and the extrapolated value, but
+# not the fit parameters, so we refit the same models here to draw the curves.
+noise_factors = np.array([1, 3, 5])
+angle = 3  # theta = 0.15 pi, the angle with the largest unmitigated error
+amplifications = zne_mitigated_exp.data.evs_noise_factors[:, angle, :].mean(
+    axis=0
+)
+x_fit = np.linspace(0, 5, 51)
+fits = {
+    "exponential": (
+        lambda x, a, b: a * np.exp(b * x),
+        zne_mitigated_exp,
+        "black",
+    ),
+    "linear": (lambda x, a, b: a * x + b, zne_mitigated_lin, "blue"),
+    "square-root": (sqrt_fit, zne_mitigated_custom, "green"),
+}
+
+plt.plot(
+    noise_factors, amplifications, "o", color="red", label="amplifications"
+)
+for name, (fit, res, color) in fits.items():
+    params, _ = curve_fit(fit, noise_factors, amplifications, p0=[1.0, -0.1])
+    plt.plot(
+        x_fit, fit(x_fit, *params), "--", color=color, label=f"{name} fit"
+    )
+    plt.plot(
+        [0],
+        res.data.evs[:, angle].mean(),
+        "*",
+        color=color,
+        markersize=15,
+        label=f"{name} extrapolation",
+    )
+plt.plot(
+    [0],
+    exact_evs[:, angle].mean(),
+    "_",
+    color="red",
+    markersize=15,
+    markeredgewidth=3,
+    label="exact",
+)
+plt.xlabel("noise factor")
+plt.ylabel(r"$\langle Z \rangle_{\text{avg}}$")
+plt.legend()
+plt.show()
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation/extracted-outputs/d792e434-0.avif)
+
+### Compare the mitigated expectation values
+
+Plot the site-averaged magnetization of each method across the sweep across Ising rotation angles. Exponential extrapolation recovers the exact magnetization well, although not every point falls exactly within its error bars. Linear extrapolation removes much of the bias but consistently undershoots, because the true decay is exponential. The square-root fit overshoots badly.
+
+```python
+results = {
+    "Unmitigated": unmitigated_res,
+    "ZNE exponential": zne_mitigated_exp,
+    "ZNE linear": zne_mitigated_lin,
+    "ZNE square-root": zne_mitigated_custom,
+}
+
+fig, ax = plt.subplots(figsize=(7, 4))
+ax.plot(x_vals, exact_evs.mean(axis=0), "k-", label="Exact")
+for label, res in results.items():
+    ax.errorbar(
+        x_vals,
+        np.mean(res.data.evs, axis=0),
+        np.mean(res.data.stds, axis=0),
+        fmt="o-",
+        label=label,
+    )
+ax.set_xlabel(r"$\theta/\pi$")
+ax.set_ylabel(r"$\langle Z \rangle_{\text{avg}}$")
+ax.legend()
+ax.set_title(
+    f"Error-Mitigated Magnetization [{num_qubits}-qubit, {trotter_steps} Trotter steps]"
+)
+plt.tight_layout()
+plt.show()
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/gate-folding-with-custom-extrapolation/extracted-outputs/89b03b54-0.avif)

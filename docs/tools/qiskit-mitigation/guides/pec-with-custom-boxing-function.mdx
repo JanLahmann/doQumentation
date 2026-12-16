@@ -1,0 +1,272 @@
+---
+title: "PEC with a custom boxing function"
+sidebar_label: "PEC with a custom boxing function"
+description: "PEC with a custom boxing function for the latest version of Qiskit mitigation"
+notebook_path: "tools/qiskit-mitigation/guides/pec-with-custom-boxing-function.ipynb"
+---
+
+
+<OpenInLabBanner notebookPath="tools/qiskit-mitigation/guides/pec-with-custom-boxing-function.ipynb" />
+
+
+[Probabilistic error cancellation (PEC)](https://arxiv.org/pdf/1612.02058) is a technique for mitigating quantum noise in observable expectation value calculations. It lets you compute an unbiased estimate of the expectation values. This technique works by executing an ensemble of noisy circuits injected with the inverse of a learned noise model. The noise model is then approximated to a Pauli channel by using Pauli twirling (also known as [randomized compiling](https://journals.aps.org/pra/abstract/10.1103/PhysRevA.94.052325)). Such noise models can be learned efficiently and can be mitigated by using PEC (see [Probabilistic error cancellation with sparse Pauli-Lindblad models on noisy quantum
+processors](https://arxiv.org/pdf/2201.09866) for more details).
+
+![PEC](/docs/images/tools/qiskit-mitigation/pec.svg)
+
+Before the noise is learned and mitigated, the circuit is divided into boxes of gates, and the noise model of each *unique layer* of entangling gates in these boxes is learned. By default, the circuit is boxed by a generic pass manager that is generated from the boxing options of the `custom_boxing_options` parameter. This generic boxing is not always the best fit: when you know the structure of your circuit, a dedicated boxing function can use it to lower the number of unique layers that must be learned.
+
+A circuit with Pauli checks from [qiskit-paulice](https://github.com/Qiskit/qiskit-paulice) is such a case. A check entangles an ancilla qubit with the payload circuit, and the ancilla is measured at the end of the circuit. The generic boxing is not aware of the separation between the gates of the checks and the gates of the payload circuit. For this case, qiskit-paulice already provides a dedicated boxing function, `CheckedCircuit.box`. This guide shows how to use such a custom function in the mitigation flow, by passing it as a callable to the `custom_boxing_options` parameter, and compares the number of unique layers that results from it to the number that results from a dictionary of boxing options.
+
+The workflow follows:
+1. Specify a large Clifford circuit.
+2. Add Pauli checks to the circuit with qiskit-paulice.
+3. Understand why a checked circuit needs a custom boxing function, and wrap `CheckedCircuit.box` in one.
+4. Compare the number of unique layers with a dictionary of boxing options and with the custom boxing function.
+### Specify a Clifford circuit
+
+Prepare a random Clifford circuit on a line of ten qubits of the 156-qubit ``FakeBoston`` backend. The circuit is made of Hadamard gates on all of the qubits, followed by eight layers of ``cz`` gates that alternate between two sets of edges, where each layer is followed by random ``sx`` and ``s`` gates. The circuit is mirrored to cancel the circuit unitary and form an identity circuit, which has 16 layers of entangling gates. This lets you easily compute each observable's ideal expectation value: it is exactly ``1`` for every $Z_i$.
+
+The circuit is transpiled with `optimization_level=0` to keep the circuit as it was built, so the entangling gates stay in the two layers that were described above. The ``payload_layers`` list the edges of these two unique layers of the circuit, in terms of the qubits of the backend.
+
+```python
+# Added by doQumentation — installs the packages this notebook needs if they are missing
+import importlib.util
+
+_needed = {"matplotlib": "matplotlib", "numpy": "numpy", "qiskit": "qiskit", "qiskit_ibm_runtime": "qiskit-ibm-runtime", "qiskit_mitigation": "qiskit-mitigation", "qiskit_paulice": "qiskit-paulice"}
+_missing = [pip for module, pip in _needed.items()
+            if importlib.util.find_spec(module) is None]
+# One at a time, so a package that fails to install does not block the others
+for _pip in _missing:
+    %pip install -q {_pip}
+if not _missing:
+    print("\u2713 All required packages are installed")
+```
+
+```python
+import warnings
+from functools import partial
+
+import numpy as np
+from qiskit import transpile
+from qiskit.circuit import QuantumCircuit
+from qiskit.quantum_info import SparsePauliOp
+from qiskit_ibm_runtime.fake_provider import FakeBoston
+
+warnings.filterwarnings("ignore")
+
+backend = FakeBoston()
+
+# a line of ten connected qubits of the backend
+layout = [5, 6, 7, 17, 27, 26, 25, 24, 23, 16]
+num_qubits = len(layout)
+
+def construct_clifford_circuit(
+    num_qubits: int, depth: int, seed: int
+) -> QuantumCircuit:
+    rng = np.random.default_rng(seed)
+    circuit = QuantumCircuit(num_qubits)
+    circuit.h(range(num_qubits))
+    for layer in range(depth):
+        for first_qubit in range(layer % 2, num_qubits - 1, 2):
+            circuit.cz(first_qubit, first_qubit + 1)
+        for qubit in range(num_qubits):
+            if rng.integers(2):
+                circuit.sx(qubit)
+            if rng.integers(2):
+                circuit.s(qubit)
+    return circuit
+
+clifford_circuit = construct_clifford_circuit(num_qubits, depth=8, seed=1764)
+
+# mirror the circuit to get the identity, and measure all of the qubits
+mirrored_circuit = clifford_circuit.compose(clifford_circuit.inverse())
+mirrored_circuit.measure_all()
+
+# transpile to the gates of the backend, on the qubits of the layout
+circuit = transpile(
+    mirrored_circuit,
+    backend,
+    initial_layout=layout,
+    optimization_level=0,
+    seed_transpiler=1,
+)
+
+# the unique layers of entangling gates of the circuit, in terms of the qubits of the backend
+line_edges = [(layout[i], layout[i + 1]) for i in range(num_qubits - 1)]
+payload_layers = [line_edges[0::2], line_edges[1::2]]
+print("payload layers:", payload_layers)
+
+# the circuit and the observables act on the qubits of the backend
+observables = [
+    SparsePauliOp("I" * (backend.num_qubits - 1 - qubit) + "Z" + "I" * qubit)
+    for qubit in layout
+]
+
+print("gates in the circuit:", dict(circuit.count_ops()))
+```
+
+```text
+payload layers: [[(5, 6), (7, 17), (27, 26), (25, 24), (23, 16)], [(6, 7), (17, 27), (26, 25), (24, 23)]]
+gates in the circuit: {'rz': 258, 'sx': 88, 'cz': 72, 'measure': 10, 'barrier': 1}
+```
+
+### Add Pauli checks to the circuit
+
+`get_check_qubits` pairs qubits of the layout with neighboring ancilla qubits of the backend, which are not part of the layout. A check entangles its ancilla with a target qubit of the payload by using a two-qubit gate, so the ancilla must be connected to it. Here, six qubits of the layout have a free neighbor, so up to six checks can be added to the circuit.
+
+`add_pauli_checks` searches for checks that detect the errors that are the most likely to affect the circuit. It scores each check candidate by using a noise model, which is built here from the error rates of the backend. The function returns a `CheckedCircuit` for every number of checks, from zero up to the number of target qubits that you gave it. Each `CheckedCircuit` holds a `QuantumCircuit` with the checks, and the information that is needed to read the checks: the `target_qubits` and `check_qubits` and the `check_support` of each check.
+
+```python
+from qiskit_paulice import add_pauli_checks
+from qiskit_paulice.layout import get_check_qubits
+from qiskit_paulice.noise_models import NoiseModel
+
+target_qubits, ancilla_qubits = get_check_qubits(backend.coupling_map, layout)
+print("target qubits:", target_qubits, "ancilla qubits:", ancilla_qubits)
+
+noise_model = NoiseModel.from_backend(
+    backend, layout, uniform_gate_noise=True
+)
+checked_circuits = add_pauli_checks(
+    circuit, target_qubits, noise_model, ancilla_qubits=ancilla_qubits, seed=1
+)
+```
+
+```text
+target qubits: [5, 7, 16, 23, 25, 27] ancilla qubits: [4, 8, 3, 22, 37, 28]
+```
+
+### Use `CheckedCircuit.box` as a custom boxing function
+
+PEC learns the twirled noise model of each unique layer of entangling gates in the circuit. If you assume a Markovian noise model, the depth of the circuit is assumed to not affect the noise channel of a given entangling layer. Therefore, only the noise model of each unique layer should be learned, and the number of unique layers sets the cost of the learning stage. A deep circuit can still have few unique layers if the same layers appear again and again, as the two ``payload_layers`` of the circuit above do.
+
+By default, the circuit is boxed by a pass manager that is generated from a dictionary of boxing options. This pass manager is generic: it is not aware of the separation between the gates of the checks and the gates of the payload circuit, so it packs each entangling gate into a box wherever it fits. The gates of the checks are then boxed together with the gates of the payload circuit, in different combinations along the circuit. As a result, the payload layers that repeat in the circuit without checks no longer repeat, and each new combination is a unique layer of its own. Since the generic boxing cannot take advantage of the same layers reappearing in the payload circuit, the number of unique layers that must be learned grows with the number of checks.
+
+For such special cases, it can be useful to use a dedicated boxing function that knows the structure of the circuit. For checked circuits, such a function is already written: the `CheckedCircuit.box` method of qiskit-paulice. It keeps the entangling gates of the checks apart from the entangling gates of the payload circuit:
+- The gates of the payload circuit keep the scheduling that is given in ``payload_layers``, so the layers of the payload circuit still reappear throughout the circuit.
+- The gates of each check are scheduled into boxes of their own, so each check adds one unique layer.
+
+The unique layers are then the unique layers of the payload circuit, which are the same regardless of the number of checks, and one additional layer for every check. The price is a sub-optimal scheduling of the gates, as the gates of a check and the gates of the payload circuit do not run simultaneously.
+
+The `custom_boxing_options` parameter of `PEC.prepare` and `PEC.find_unique_layers` accepts a callable that receives a `QuantumCircuit` and returns a **boxed** `QuantumCircuit`. The callable boxes the circuit instead of the pass manager that is generated from the boxing options.
+
+The following function calls `CheckedCircuit.box` directly. The circuit that the task passes to the function, in which the measurements are changed, carries no information about the checks, so the function is given the checks' information and the ``payload_layers`` in advance. All of the other keyword arguments are passed to `CheckedCircuit.box`, which accepts the options of [generate_boxing_pass_manager](https://docs.quantum.ibm.com/api/samplomatic/auto/transpiler-generate-boxing-pass-manager). In contrast to a dictionary of boxing options, a custom boxing function is used as is, so you must set the options that PEC requires:
+- ``measure_annotations="change_basis"`` rotates the measurements into the required bases, so that the observables can be measured.
+- ``inject_noise_strategy="uniform_modification"`` lets the program scale the injected noise of all of the boxes equally. The `CheckedCircuit.box` method defaults to ``"individual_modification"``.
+- ``inject_noise_targets="gates"``, which is the default of `CheckedCircuit.box`, annotates the boxes of the gates to inject noise. The measurement layer is not mitigated by PEC.
+
+The function below receives a `CheckedCircuit` and returns a boxing function for it, which can be passed as the `custom_boxing_options` parameter.
+
+```python
+from qiskit_paulice import CheckedCircuit
+
+def box_checked_circuit(
+    circuit, payload_layers, checks_info, **boxing_options
+):
+    """Box a circuit with ``CheckedCircuit.box``."""
+    return CheckedCircuit(circuit, **checks_info).box(
+        payload_layers, **boxing_options
+    )
+
+def create_boxing_function(checked_circuit):
+    """Create a boxing function for the circuit of a ``CheckedCircuit``, to be used by PEC."""
+    # the circuit that the task passes carries no checks' information, so it is bound here
+    checks_info = {
+        "target_qubits": checked_circuit.target_qubits,
+        "check_qubits": checked_circuit.check_qubits,
+        "check_support": checked_circuit.check_support,
+    }
+    return partial(
+        box_checked_circuit,
+        payload_layers=payload_layers,
+        checks_info=checks_info,
+        measure_annotations="change_basis",
+        inject_noise_strategy="uniform_modification",
+        inject_noise_targets="gates",
+    )
+```
+
+### Compare the number of unique layers
+
+The `find_unique_layers` method of the PEC task returns the unique layers of a circuit, for a given way of boxing it. Only the layers of gates are counted, by finding the layers with `box_types="gates"`, because the measurement layer is not mitigated by PEC.
+
+The following code finds the unique layers of the circuit with every number of checks, in two ways:
+- **Dictionary boxing options**: the circuit is boxed by the generic pass manager that is generated from a dictionary of boxing options.
+- **Custom boxing function**: the circuit is boxed by `CheckedCircuit.box`.
+
+Both ways use the same options for the annotations of the boxes. The observables are passed to find the layers of the program that `PEC.prepare` creates with ``trim_measurements=True``, as trimming changes the boxing of the circuit.
+
+```python
+import matplotlib.pyplot as plt
+from qiskit_mitigation import PEC
+
+task_pec = PEC()
+
+# the boxing options of the pass manager that is generated from a dictionary
+dict_boxing_options = {
+    "measure_annotations": "change_basis",
+    "inject_noise_strategy": "uniform_modification",
+    "inject_noise_targets": "gates",
+}
+
+num_checks_list = list(range(len(checked_circuits)))
+num_layers_dict = []
+num_layers_custom = []
+for checked_circuit in checked_circuits:
+    layers_dict = task_pec.find_unique_layers(
+        checked_circuit.circuit,
+        dict_boxing_options,
+        box_types="gates",
+        observables=observables,
+    )
+    layers_custom = task_pec.find_unique_layers(
+        checked_circuit.circuit,
+        create_boxing_function(checked_circuit),
+        box_types="gates",
+        observables=observables,
+    )
+    num_layers_dict.append(len(layers_dict))
+    num_layers_custom.append(len(layers_custom))
+
+# plot the results
+fig, ax = plt.subplots(figsize=(8, 5))
+ax.plot(
+    num_checks_list, num_layers_dict, "o-", label="Dictionary boxing options"
+)
+ax.plot(
+    num_checks_list, num_layers_custom, "s-", label="Custom boxing function"
+)
+ax.set_xlabel("Number of Pauli checks")
+ax.set_ylabel("Number of unique layers to learn")
+ax.set_xticks(num_checks_list)
+ax.legend()
+ax.set_title("Unique layers of the checked circuit")
+plt.tight_layout()
+plt.show()
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/pec-with-custom-boxing-function/extracted-outputs/08f79cd1-0.avif)
+
+### Use the custom boxing function in the mitigation flow
+
+The circuit without checks has two unique layers with either way of boxing. With the dictionary boxing options, adding checks to the circuit increases the number of unique layers considerably, whereas with the custom boxing function it grows by exactly one layer for each check. By using the custom boxing function, the number of unique layers that must be learned is lowered, and so is the cost of the learning stage. The saving grows with the number of checks and the size of the circuit.
+
+To mitigate a checked circuit, pass the same boxing function to `PEC.find_unique_layers`, to find the layers to learn, and to `PEC.prepare`, to prepare the program. Here `checked_circuit` is one of the `CheckedCircuit` objects of the guide, and `learned_noise` holds the noise maps that were learned for the unique layers:
+
+```python noexec
+boxing_function = create_boxing_function(checked_circuit)
+
+layers = task_pec.find_unique_layers(
+    checked_circuit.circuit, boxing_function, box_types="gates", observables=observables
+)
+program = task_pec.prepare(
+    circuit=checked_circuit.circuit,
+    observables=observables,
+    custom_boxing_options=boxing_function,
+    trim_measurements=True,
+    noise_maps=learned_noise,
+)
+```
+
+Note that the returned circuit of a custom boxing function must be boxed and annotated as PEC requires, so you must set the annotations of the boxes yourself, as was done for `CheckedCircuit.box` above.
