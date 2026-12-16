@@ -30,3 +30,20 @@ def test_dropped_mdx_import_is_reported(lint):
     tr = ["import {", "  A,", "} from 'x';"]
     found = lint.check_missing_imports(tr, en)
     assert [f[2] for f in found] == ["missing import: import Foo from '@site/src/components/Foo';"]
+
+
+def test_import_shapes_are_seen(lint):
+    en = [
+        'import Tabs from "@theme/Tabs";',
+        "import Foo, {Bar} from './x';",
+        "import * as M from 'm'",
+        "import './a.css';",
+        "import Baz, {",
+        "  Qux,",
+        "} from 'y';",
+        "```python",
+        "import numpy as np",
+        "```",
+    ]
+    found = sorted(f[2] for f in lint.check_missing_imports(["```python", "import numpy as np", "```"], en))
+    assert found == sorted("missing import: " + l for l in en[:5])

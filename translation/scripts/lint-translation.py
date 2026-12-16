@@ -492,12 +492,10 @@ def check_table_row_count(
     )]
 
 
-# An MDX (ESM) import: `import X from '...'`, `import '...'`, or the first line
-# of a multi-line `import {`. Prose that starts with "import" (a sentence
-# wrapped so the word "import" opens a line) is not one.
-MDX_IMPORT_RE = re.compile(
-    r"""^import\s+(?:.+\sfrom\s+['"][^'"]+['"]|['"][^'"]+['"]|\{[^}]*)\s*;?\s*$"""
-)
+# The first line of a multi-line import (`import {`, `import Foo, {`); the
+# rest of an MDX import is _VALID_JS_IMPORT_RE. Prose that starts with
+# "import" (a sentence wrapped so the word opens a line) is neither.
+_MULTILINE_IMPORT_START_RE = re.compile(r"^import\s+(?:[\w$]+\s*,\s*)?\{[^}]*$")
 
 
 def _mdx_imports(lines: list[str]) -> set[str]:
@@ -507,7 +505,7 @@ def _mdx_imports(lines: list[str]) -> set[str]:
         s = line.strip()
         if s.startswith("```"):
             fence += 1
-        if fence % 2 == 0 and MDX_IMPORT_RE.match(s):
+        if fence % 2 == 0 and (_VALID_JS_IMPORT_RE.match(s) or _MULTILINE_IMPORT_START_RE.match(s)):
             imports.add(s)
     return imports
 
