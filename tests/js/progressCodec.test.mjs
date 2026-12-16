@@ -106,7 +106,11 @@ test('migration of a "visited everything" legacy cookie (~65 KB) to a tiny bitse
   const executed = encodePathSet(parseLegacyArray(legacyExecuted), LOOKUP);
   assert.deepEqual(visited.extras, []);
   assert.ok(visited.bits.length <= 2 + Math.ceil(INDEX.length / 6), `visited bitset ${visited.bits.length} chars`);
-  assert.ok(encodeURIComponent(visited.bits).length < 120);
+  // Cookie-safe (no escaping overhead) and ~1 character per 6 pages: 714 pages
+  // → 121 characters, against tens of KB in the legacy format. A fixed cap here
+  // broke as soon as the append-only index passed ~708 pages.
+  assert.ok(encodeURIComponent(visited.bits).length <= 2 + Math.ceil(INDEX.length / 6));
+  assert.ok(encodeURIComponent(visited.bits).length * 100 < legacySize);
 
   // Nobody loses progress: every legacy path decodes back.
   assert.deepEqual([...decodePathSet(visited.bits, visited.extras, INDEX)].sort(), [...INDEX].sort());

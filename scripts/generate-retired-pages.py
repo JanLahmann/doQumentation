@@ -55,9 +55,9 @@ IBM = "https://quantum.cloud.ibm.com"
 # page that replaced them. Overrides the probe.
 MANUAL = {
     # Removed upstream in 5b24bb708 "Post selection changes" (#5737).
-    "/guides/post-selection": "/addons/qiskit-mitigation/guides/postselection-with-non-markovian-error-checks",
+    "/guides/post-selection": "/tools/qiskit-mitigation/guides/postselection-with-non-markovian-error-checks",
     # Our old addon tutorials (taken from the addons' GitHub repos) for addons
-    # IBM now documents under /addons/ (ADDONS_DOCUMENTED_BY_IBM in
+    # IBM now documents under /tools/ (ADDONS_DOCUMENTED_BY_IBM in
     # scripts/sync-content.py), removed 2026-11-12: each goes to IBM's
     # tutorial on the same problem (same model or title; the addon guides'
     # quickstarts use other examples), which the addon's sidebar lists.
@@ -104,11 +104,12 @@ GUIDE_SUBSITES = {
     "ibm-quantum-compute": "run-on-quantum-hardware",
     "managed-workflows": "managed-workflows",
 }
-# docs/addons is mirrored at the same path (/addons/<addon>/…), see
-# ADDON_DOCS_DIR in scripts/sync-content.py.
+# docs/tools (docs/addons until upstream #6079) is mirrored at the same path
+# (/tools/<addon>/…), see ADDON_DOCS_DIR in scripts/sync-content.py. The
+# old /addons/… routes resolve through IBM's own redirect to /docs/tools/….
 UPSTREAM_DIRS = ["docs/guides", *(f"docs/{s}" for s in GUIDE_SUBSITES), "docs/functions",
-                 "docs/addons", "docs/tutorials", "learning/courses", "learning/modules"]
-LOCAL_DIRS = ["docs/guides", "docs/addons", "docs/tutorials", "docs/learning/courses",
+                 "docs/addons", "docs/tools", "docs/tutorials", "learning/courses", "learning/modules"]
+LOCAL_DIRS = ["docs/guides", "docs/addons", "docs/tools", "docs/tutorials", "docs/learning/courses",
               "docs/learning/modules"]
 LANG = r"[a-z]{2}(?:[-_][a-zA-Z]{2,4})?"
 
@@ -174,7 +175,7 @@ def ibm_to_route(url: str) -> tuple[str, str] | None:
     path = re.sub(rf"^/docs/{LANG}(?=/)", "/docs", path)
     path = re.sub(rf"^/learning/{LANG}(?=/)", "/learning", path)
     subsites = "|".join(re.escape(s) for s in GUIDE_SUBSITES)
-    route = re.sub(rf"^/docs(?=/(guides|tutorials|functions|addons|{subsites})(/|$))", "", path)
+    route = re.sub(rf"^/docs(?=/(guides|tutorials|functions|addons|tools|{subsites})(/|$))", "", path)
     route = guide_subsite_route(route)
     return IBM_ALIASES.get(route, route), f"{IBM}{path}"
 

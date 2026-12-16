@@ -1,0 +1,503 @@
+---
+title: "PEC with non-Markovian error checks"
+sidebar_label: "PEC with non-Markovian error checks"
+description: "PEC with non-Markovian error checks for the latest version of Qiskit mitigation"
+notebook_path: "tools/qiskit-mitigation/guides/pec-with-non-markovian-error-checks.ipynb"
+---
+
+
+<OpenInLabBanner notebookPath="tools/qiskit-mitigation/guides/pec-with-non-markovian-error-checks.ipynb" />
+
+
+[Probabilistic error cancellation (PEC)](https://arxiv.org/pdf/1612.02058) is a technique for mitigating quantum noise in observable expectation value calculations. It lets you compute an unbiased estimate of the expectation values. This technique works by executing an ensemble of noisy circuits injected with the inverse of a learned noise model. The noise model is then approximated to a Pauli channel by using Pauli twirling (also known as [randomized compiling](https://journals.aps.org/pra/abstract/10.1103/PhysRevA.94.052325)). Such noise models can be learned efficiently and can be mitigated by using PEC (see [Probabilistic error cancellation with sparse Pauli-Lindblad models on noisy quantum
+processors](https://arxiv.org/pdf/2201.09866) for more details).
+
+![PEC](/docs/images/tools/qiskit-mitigation/pec.svg)
+
+PEC assumes that the noise is Markovian: it is fully described by the learned noise model of each layer, regardless of when the layer is executed. Real devices also suffer from non-Markovian errors, such as a qubit that is occasionally not driven correctly, which a learned Markovian model cannot capture. [Non-Markovian error checks](/tools/qiskit-mitigation/guides/postselection-with-non-markovian-error-checks) detect some of these errors. A post-circuit check adds a slow bit-flip pulse after each terminal measurement, followed by a second measurement. If the qubit did not flip on a given shot, that shot is considered unreliable and can be discarded.
+
+This guide shows how to combine PEC with post-circuit non-Markovian error checks, when estimating observables' expectation values. The checks are added to the circuit with the `post_boxing_logic` parameter of `PEC.prepare`, and the shots that failed a check are discarded in post-processing with the `postselect_mask_function` parameter of `PEC.postprocess`.
+
+The workflow follows:
+1. Specify a circuit and observable.
+2. Compute noisy, unmitigated expectation values.
+3. Learn the entangling layers' noise by using qiskit-noise-learning.
+4. Prepare a PEC program that includes the `AddPostCircuitNonMarkovianErrorChecks` pass.
+5. Execute the program.
+6. Postselect the shots and compare the mitigated expectation values.
+### Specify a circuit and observable
+
+Prepare a mirror circuit of a Trotterized time evolution of a linear transverse-field Ising model on a line of eight qubits of the 156-qubit ``FakeBoston`` backend. Mirror the circuit to cancel the circuit unitary and form an identity circuit. This lets you easily compute each observable's ideal expectation value: it is exactly ``1`` for every $Z_i$. In addition, mirroring doubles the circuit depth, which in turn doubles the noise's effect.
+
+In a line topology, the two-qubit gate layers can be split into two unique layers, as the red and blue colors show in the coupling map below.
+
+```python
+# Added by doQumentation — installs the packages this notebook needs if they are missing
+import importlib.util
+
+_needed = {"IPython": "IPython", "matplotlib": "matplotlib", "numpy": "numpy", "qiskit": "qiskit", "qiskit_aer": "qiskit-aer", "qiskit_ibm_runtime": "qiskit-ibm-runtime", "qiskit_mitigation": "qiskit-mitigation", "qiskit_noise_learning": "qiskit-noise-learning"}
+_missing = [pip for module, pip in _needed.items()
+            if importlib.util.find_spec(module) is None]
+# One at a time, so a package that fails to install does not block the others
+for _pip in _missing:
+    %pip install -q {_pip}
+if not _missing:
+    print("\u2713 All required packages are installed")
+```
+
+```python
+import warnings
+
+import IPython.display
+import numpy as np
+from qiskit.circuit import QuantumCircuit
+from qiskit.quantum_info import SparsePauliOp
+from qiskit.visualization import plot_coupling_map
+from qiskit_ibm_runtime.fake_provider import FakeBoston
+
+warnings.filterwarnings("ignore")
+
+def construct_ising_circuit(
+    num_qubits: int,
+    num_trotter_steps: int,
+    rx_angle: float,
+    barrier: bool = True,
+) -> QuantumCircuit:
+    circuit = QuantumCircuit(num_qubits)
+
+    for _step in range(num_trotter_steps):
+        circuit.rx(rx_angle, range(num_qubits))
+        if barrier:
+            circuit.barrier()
+        for first_qubit in (1, 2):
+            for idx in range(first_qubit, num_qubits, 2):
+                # equivalent to Rzz(-pi/2):
+                circuit.sdg([idx - 1, idx])
+                circuit.cz(idx - 1, idx)
+        if barrier:
+            circuit.barrier()
+
+    return circuit
+
+def mirror_circuit(circuit: QuantumCircuit) -> QuantumCircuit:
+    mirror_circ = circuit.copy_empty_like()
+    mirror_circ.compose(circuit, inplace=True)
+    mirror_circ.barrier()
+    mirror_circ.compose(circuit.inverse(), inplace=True)
+    return mirror_circ
+
+backend = FakeBoston()
+
+# a line of eight connected qubits of the backend
+layout = [3, 4, 5, 6, 7, 17, 27, 26]
+num_qubits = len(layout)  # Width of the Ising chain
+virtual_line_coupling = [(i, (i + 1)) for i in range(num_qubits - 1)]
+layout_line_coupling = [
+    (layout[edge[0]], layout[edge[1]]) for edge in virtual_line_coupling
+]
+
+# define observables
+virtual_observables = [
+    SparsePauliOp("I" * ((num_qubits - 1) - q) + "Z" + "I" * q)
+    for q in range(num_qubits)
+]
+
+# Instantiate the mirrored circuit
+num_trotter_steps = 5
+rx_angle = np.pi / 2
+
+virtual_circuit = construct_ising_circuit(
+    num_qubits, num_trotter_steps, rx_angle, barrier=False
+)
+virtual_mirrored_circuit = mirror_circuit(virtual_circuit)
+
+# The circuit and the observables act on the qubits of the backend. The virtual circuit, on qubits
+# 0..7, is used to draw the learned noise model.
+circuit = QuantumCircuit(backend.num_qubits).compose(
+    virtual_mirrored_circuit, qubits=layout
+)
+observables = [
+    observable.apply_layout(layout, num_qubits=backend.num_qubits)
+    for observable in virtual_observables
+]
+
+print("Edges of the same color may execute their gates simultaneously.")
+layout_edges = [tuple(sorted(edge)) for edge in layout_line_coupling]
+IPython.display.display(
+    plot_coupling_map(
+        num_qubits=backend.num_qubits,
+        qubit_coordinates=None,
+        coupling_map=list(backend.coupling_map.get_edges()),
+        figsize=(8, 8),
+        qubit_size=220,
+        line_width=20,
+        qubit_color=[
+            "#4CAF50" if q in layout else "#DDDDDD"
+            for q in range(backend.num_qubits)
+        ],
+        line_color=[
+            "red"
+            if tuple(sorted(edge)) in layout_edges[0::2]
+            else "blue"
+            if tuple(sorted(edge)) in layout_edges[1::2]
+            else "#DDDDDD"
+            for edge in list(backend.coupling_map.get_edges())
+        ],
+        font_size=90,
+    )
+)
+
+print("Visualization of 1 mirrored Trotter step")
+mirror_circuit(
+    construct_ising_circuit(num_qubits, 1, rx_angle, barrier=False)
+).draw("mpl", scale=0.7)
+```
+
+```text
+Edges of the same color may execute their gates simultaneously.
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/pec-with-non-markovian-error-checks/extracted-outputs/0dde77b8-1.avif)
+
+```text
+Visualization of 1 mirrored Trotter step
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/pec-with-non-markovian-error-checks/extracted-outputs/0dde77b8-3.avif)
+
+### Compute noisy, unmitigated expectation values
+
+A [`QuantumProgram`](/guides/executor-input-output#inputs-quantum-programs) contains a quantum circuit and a [samplex](/tools/samplomatic/guides/samplex-io) in a format suitable for the [Executor](/guides/get-started-with-executor) primitive. `MitigationTask.prepare` builds a `QuantumProgram` from the circuit, the observables and the parameter values, and boxes the circuit with the given boxing options. Set the ``measure_annotations`` boxing option to ``"change_basis"`` to rotate the measurements into the required bases. The program is Pauli twirled by default, which on hardware turns coherent noise into the Pauli noise that the mitigation methods assume. `num_randomizations` sets how many twirled instances of each circuit are sampled and `shots_per_randomization` sets how many shots each instance receives, so their product is the shot limit per circuit. The circuit spans all 156 qubits of ``FakeBoston``, but only eight of them are active, so you will pass ``trim_measurements=True`` to measure only the active qubits and the qubits in the support of the observables.
+
+If you have QPU access, you can execute the program with an `Executor` built from a backend of the `QiskitRuntimeService`. Here you will run the program locally on a simulator with the noise model of the fake backend ``FakeBoston``.
+
+The non-Markovian error checks that are added later in this guide use the `xslow` gate, a bit-flip pulse with an extended duration that QPUs support. ``FakeBoston`` does not have this gate, so register `XSlowGate` on its target as a noiseless gate. `AerSimulator` does not know the gate either, so the `XSlowAerSimulator` below replaces each `xslow` with a noiseless X gate before the simulation. The simulator is built from the noise model of ``FakeBoston``, so every other gate is noisy as before. On a real QPU you do not need this step.
+
+```python
+import matplotlib.pyplot as plt
+from qiskit.circuit.library import UnitaryGate, XGate
+from qiskit.transpiler import (
+    InstructionProperties,
+    PassManager,
+    TransformationPass,
+)
+from qiskit_aer import AerSimulator
+from qiskit_ibm_runtime import Executor
+from qiskit_mitigation import MitigationTask
+from qiskit_mitigation.postselection import XSlowGate
+
+# register a noiseless ``xslow`` gate on the target of the fake backend
+backend.target.add_instruction(
+    XSlowGate(),
+    {
+        (q,): InstructionProperties(duration=1e-6, error=0.0)
+        for q in range(backend.num_qubits)
+    },
+)
+
+class XSlowToNoiselessX(TransformationPass):
+    """Replace every ``xslow`` gate with an X gate, which carries no noise in the noise model."""
+
+    def run(self, dag):
+        for node in dag.op_nodes():
+            if node.op.name == "xslow":
+                dag.substitute_node(
+                    node, UnitaryGate(XGate().to_matrix(), label="xslow")
+                )
+        return dag
+
+class XSlowAerSimulator(AerSimulator):
+    """An ``AerSimulator`` that simulates the ``xslow`` gate as a noiseless X gate."""
+
+    def run(self, circuits, parameter_binds=None, **run_options):
+        if isinstance(circuits, QuantumCircuit):
+            circuits = [circuits]
+        circuits = PassManager([XSlowToNoiselessX()]).run(list(circuits))
+        return super().run(circuits, parameter_binds, **run_options)
+
+boxing_options = {"measure_annotations": "change_basis"}
+
+# a local noisy simulator, with the noise model of the fake backend, in place of a QPU backend
+noisy_executor = Executor(
+    XSlowAerSimulator.from_backend(backend),
+    options={"simulator": {"seed_simulator": 1234}},
+)
+
+task = MitigationTask()
+program = task.prepare(
+    circuit=circuit,
+    observables=observables,
+    parameters=None,
+    num_randomizations=300,
+    shots_per_randomization=64,
+    custom_boxing_options=boxing_options,
+    trim_measurements=True,
+)
+unmitigated_job_results = noisy_executor.run(program).result()
+```
+
+### Emulate non-Markovian errors
+
+The local simulator of ``FakeBoston`` models only Markovian noise, so a simulated qubit never fails a non-Markovian error check, and postselecting on the checks would not discard any shot. To demonstrate the workflow in this guide, the following helper emulates non-Markovian errors by post-processing the sampled bits. With probability ``error_rate``, each measured bit is replaced with a random value. When the program contains post-circuit checks, the check of that qubit also fails: its bit is not flipped, so it equals the primary measurement.
+
+On a real QPU you do not need this step, since the non-Markovian errors occur naturally. Skip it and use the results of the executor directly.
+
+```python
+def emulate_non_markovian_errors(item_result, error_rate=0.02, seed=7):
+    """Corrupt a fraction of the measured bits in place, and make their checks fail."""
+    rng = np.random.default_rng(seed)
+    meas = item_result["_meas"]
+    failed = rng.random(meas.shape) < error_rate
+    meas[failed] = (
+        rng.random(failed.sum()) < 0.5
+    )  # a random outcome on a failed qubit
+    if (
+        "_meas_ps" in item_result
+    ):  # a failed qubit does not flip, so its check bit equals ``_meas``
+        item_result["_meas_ps"][failed] = meas[failed]
+
+emulate_non_markovian_errors(
+    unmitigated_job_results[task._program_item_index]
+)
+unmitigated_res = task.postprocess(unmitigated_job_results)
+
+x_vals = np.array(range(num_qubits))
+fig, ax = plt.subplots(figsize=(7, 4))
+ax.plot(x_vals, [1] * len(x_vals), "k-", alpha=0.5, label="Exact")
+ax.errorbar(
+    x_vals,
+    unmitigated_res.data.evs,
+    unmitigated_res.data.stds,
+    fmt="o",
+    label="Unmitigated",
+)
+
+x_tick_labels = [f"$Z_{ {i} }$" for i in range(num_qubits)]
+ax.set_ylabel("Expectation value")
+ax.legend()
+ax.set_xticks(x_vals, x_tick_labels)
+plt.tight_layout()
+plt.show()
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/pec-with-non-markovian-error-checks/extracted-outputs/74e6d55b-0.avif)
+
+### Learn the entangling layers' noise
+
+PEC starts by learning the twirled noise model of each layer of entangling gates in the circuit. If you assume a Markovian noise model, the depth of the circuit is assumed to not affect the noise channel of a given entangling layer. Therefore, only the noise model of each unique layer of entangling gates should be learned. The circuit used in this guide can be split into two unique layers. Designing circuits to have a minimal set of unique entangling layers is important if you want to learn a noise model, since the unique layers must be learned independently. If you have too many unique layers in your circuit, noise learning can become infeasible due to the sampling cost of learning many layers.
+
+`qiskit-noise-learning` is used to learn the noise. `prepare_vanilla_program` builds a program that repeats each layer _`fragment_depths`_ times in its learning circuits and twirls each circuit _`num_randomizations`_ times, and `process_vanilla_result` fits the decay of the measured fidelities to a Pauli-Lindblad model. These parameters can affect the accuracy of the learned model. The more accurate the learned noise model is, the more accurate the noise cancellation will be. The learning program is executed with the same local `Executor` that runs the circuits, and on a QPU it can be executed with an `Executor` built from a backend. Only the layers of gates are learned, by finding the layers with `box_types="gates"`, because the measurement layer is not mitigated by PEC. Because the program is prepared with ``trim_measurements=True``, the layers are found with the same observables, as trimming changes the boxing of the circuit.
+
+The following code draws the learned noise model with the two layers merged into one map. Each qubit is a pie of its weight-1 X, Y and Z rates summed over the two layers, and each edge shows the learned weight-2 rates. For example, a rate of ``3e-4`` means that error occurs on roughly three of every 10,000 uses of the layer.
+
+```python
+from qiskit.quantum_info import PauliList
+from qiskit_ibm_runtime.results import LayerError, PauliLindbladError
+from qiskit_ibm_runtime.visualization.embeddings import Embedding
+from qiskit_mitigation import PEC
+from qiskit_noise_learning.protocols import (
+    prepare_vanilla_program,
+    process_vanilla_result,
+)
+
+task_pec = PEC()
+# learn only the layers of gates, i.e. not the measurement layer
+pec_layers = task_pec.find_unique_layers(
+    circuit, boxing_options, box_types="gates", observables=observables
+)
+
+learning_program = prepare_vanilla_program(
+    backend,
+    pec_layers,
+    fragment_depths=[2, 4, 8, 16],
+    num_randomizations=750,
+    shots_per_randomization=16,
+)
+noise_maps, gate_names, _fit = process_vanilla_result(
+    noisy_executor.run(learning_program).result()
+)
+learned_noise = dict(
+    zip(gate_names, noise_maps, strict=True)
+)  # keyed by InjectNoise reference
+
+# Draw the learned model on the line.
+# The learned maps act on the eight qubits, sorted by their index on the backend.
+# Composing the two layers' maps sums their rates, giving one map over all the line's edges.
+line_coordinates = [
+    (0, 0), (0, 2), (0, 4), (2, 4),
+    (4, 4), (4, 2), (4, 0), (2, 0),
+]  # fmt: skip
+learned_index = {qubit: i for i, qubit in enumerate(sorted(layout))}
+coordinates = [None] * num_qubits
+for position, qubit in enumerate(layout):
+    coordinates[learned_index[qubit]] = line_coordinates[position]
+embedding = Embedding(
+    coordinates,
+    [(learned_index[a], learned_index[b]) for a, b in layout_line_coupling],
+)
+first, second = learned_noise.values()
+learned_model = first.compose(second).simplify()
+error = PauliLindbladError(
+    PauliList(
+        learned_model.get_qubit_sparse_pauli_list_copy().to_pauli_list()
+    ),
+    learned_model.rates,
+)
+fig = LayerError(virtual_circuit, list(range(num_qubits)), error).draw_map(
+    embedding, radius=0.4, height=460, width=620
+)
+fig.update_traces(
+    marker={
+        "cmin": 0,
+        "cmax": max(learned_model.rates),
+        "colorbar": {"tickformat": ".1e", "title": "rate"},
+    },
+    selector={"mode": "markers"},
+)
+fig.show()
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/pec-with-non-markovian-error-checks/extracted-outputs/b8db8fdd-0.avif)
+
+### Prepare a PEC program with non-Markovian error checks
+
+The `post_boxing_logic` parameter of `PEC.prepare` accepts a callable that receives a circuit and returns a circuit, such as the `run` method of a Qiskit `PassManager`. It is called on the template circuit of the program **after** the circuit was boxed and the template was built. Use it to add the `AddPostCircuitNonMarkovianErrorChecks` pass to the circuit. For every terminal measurement, the pass adds a slow bit-flip pulse after the measurement followed by a second measurement. The pulse is built from a single `xslow` gate with `x_pulse_type="xslow"`, which is a pulse with an extended duration that is supported by the QPUs, or from a series of `rx` gates with `x_pulse_type="rx"`. This guide uses `xslow`, which was registered on the simulator above.
+
+The second measurements are written to a new classical register, which is a copy of the ``_meas`` register of the program with the suffix ``_ps``. The checks are added to the template circuit after the noise learning, so they do not affect the layers that are learned and the learned noise model is still applicable.
+
+The injected noise is sampled once per randomization, so the statistical error of PEC is controlled by the number of randomizations rather than the shots per randomization. Thus, many randomizations are used, each with few shots.
+
+```python
+from qiskit_mitigation.postselection.passes import (
+    AddPostCircuitNonMarkovianErrorChecks,
+)
+
+checks_pass_manager = PassManager(
+    [AddPostCircuitNonMarkovianErrorChecks(x_pulse_type="xslow")]
+)
+
+program_pec = task_pec.prepare(
+    circuit=circuit,
+    observables=observables,
+    parameters=None,
+    num_randomizations=1200,
+    shots_per_randomization=16,
+    custom_boxing_options=boxing_options,
+    trim_measurements=True,
+    post_boxing_logic=checks_pass_manager.run,  # add the non-Markovian error checks to the circuit
+    noise_maps=learned_noise,  # PEC option
+    noise_gain=0,  # PEC option
+    max_sampling_overhead=100,  # PEC option
+)
+
+pec_template = program_pec.items[task_pec._program_item_index].circuit
+print(
+    "classical registers:",
+    [(creg.name, creg.size) for creg in pec_template.cregs],
+)
+```
+
+```text
+classical registers: [('_meas', 8), ('_meas_ps', 8)]
+```
+
+### Examine shot overhead, execute the program, and post-process
+
+PEC returns an unbiased expectation value estimation, with a cost of large shot overhead. The required shot overhead can be approximated by calculating the circuit gamma factor, which reflects the effect of the learned noise model on the circuit. By default, the number of randomization of the PEC task is scaled by the approximate amount of shot overhead required to have an unbiased estimation (~$\gamma^2$). To avoid this automatic scale, you can set the parameter `scale_randomizations_by_gamma` to `False`. The shots overhead is capped by the `max_sampling_overhead` parameter.
+
+You should review the number of shots required by PEC to reach unbiased estimation before execution to decide whether this amount is affordable, as this scales exponentially in the noise rates and circuit depth.
+
+```python
+print(f"The circuit calculated gamma is: {task_pec.gamma}")
+print(f"The circuit shot overhead is ~{task_pec.gamma**2}")
+```
+
+```text
+The circuit calculated gamma is: 1.8744239345821343
+The circuit shot overhead is ~3.513465086534369
+```
+
+```python
+job_pec_results = noisy_executor.run(program_pec).result()
+
+# For the simulation only - emulate non-Markovian errors that the checks can detect
+emulate_non_markovian_errors(job_pec_results[task_pec._program_item_index])
+```
+
+### Postselect the shots
+
+The `PostSelector` knows the structure of the classical registers that the checks added to the circuit, so it can associate each bit of the samples with its check. Build it from the template circuit that includes the checks and the coupling map of the device.
+
+Its `compute_mask` method computes a boolean mask over the shots of an item result, where `True` marks the shots to keep. Pass it to `PEC.postprocess` with the `postselect_mask_function` parameter. The function is called with the item result of the PEC item, and the shots with a `False` mask are excluded from the expectation values. Choose the postselection strategy by binding the arguments of `compute_mask`:
+- **Node-based postselection**: keep only the shots in which every qubit passed its check. This is the strictest strategy, and it discards the most shots.
+- **Edge-based postselection**: for each edge of the coupling graph, keep only the shots in which at least one of the two qubits passed its check. This strategy is more lenient.
+
+Since the postprocessing is done on the item result, you can also compute the mask yourself to examine the fraction of shots that were kept.
+
+```python
+from functools import partial
+
+from qiskit_mitigation.postselection import PostSelector
+
+selector = PostSelector.from_circuit(pec_template, layout_line_coupling)
+
+item_result = job_pec_results[task_pec._program_item_index]
+kept_fractions = {
+    strategy: selector.compute_mask(item_result, strategy).mean()
+    for strategy in ("node", "edge")
+}
+for strategy, fraction in kept_fractions.items():
+    print(f"{strategy}-based postselection keeps {fraction:.1%} of the shots")
+
+# PEC without postselection
+pec_res = task_pec.postprocess(job_pec_results)
+# PEC with postselection - ``compute_mask`` is the mask function with the strategy bound
+pec_node_res = task_pec.postprocess(
+    job_pec_results,
+    postselect_mask_function=partial(selector.compute_mask, strategy="node"),
+)
+pec_edge_res = task_pec.postprocess(
+    job_pec_results,
+    postselect_mask_function=partial(selector.compute_mask, strategy="edge"),
+)
+```
+
+```text
+node-based postselection keeps 72.1% of the shots
+edge-based postselection keeps 98.8% of the shots
+```
+
+### Compare the mitigated expectation values
+
+Finally, plot the expectation value of each observable. The unmitigated result is biased well below the exact value. PEC removes the bias that is caused by the learned Markovian noise. The remaining deviation is caused by the non-Markovian errors that PEC cannot mitigate, and postselecting on the checks discards the shots in which these errors were detected, which brings the expectation values closer to the exact ones. With the node-based strategy, which is the strictest, the improvement is the largest. With the edge-based strategy only shots in which both qubits of an edge failed are discarded, so fewer shots are discarded and the improvement is smaller.
+
+```python
+x = np.array(range(num_qubits))
+x_tick_labels = [f"$Z_{ {i} }$" for i in range(num_qubits)]
+
+fig, ax = plt.subplots(figsize=(8, 5))
+offsets = np.linspace(-0.15, 0.15, 4)
+for offset, (label, res) in zip(
+    offsets,
+    [
+        ("Twirl only", unmitigated_res),
+        ("PEC", pec_res),
+        ("PEC + node postselection", pec_node_res),
+        ("PEC + edge postselection", pec_edge_res),
+    ],
+    strict=True,
+):
+    ax.errorbar(x + offset, res.data.evs, res.data.stds, fmt="o", label=label)
+
+ax.plot(x, [1] * len(x), "--", color="black", alpha=0.5, label="Exact")
+
+ax.set_xticks(x, x_tick_labels)
+
+ax.set_ylabel("Expectation value")
+ax.legend()
+ax.set_title("PEC with non-Markovian error checks")
+plt.tight_layout()
+plt.show()
+```
+
+![Output of the previous code cell](/docs/images/tools/qiskit-mitigation/guides/pec-with-non-markovian-error-checks/extracted-outputs/9bba91b0-0.avif)

@@ -1,0 +1,842 @@
+---
+title: "Fourier-based linear combination of unitaries for QAOA"
+sidebar_label: "Fourier-based linear combination of unitaries for QAOA"
+description: "Replace the QAOA cardinality penalty with a weighted ensemble of circuits that need only the graph's edges, and run all 107 circuits on a QPU."
+notebook_path: "tutorials/fourier-lcu-qaoa.ipynb"
+---
+
+import TutorialFeedback from '@site/src/components/TutorialFeedback';
+
+<OpenInLabBanner notebookPath="tutorials/fourier-lcu-qaoa.ipynb" />
+
+
+
+{/* cspell:ignore Carrera Vazquez Woerner Egger Mareček Barron Barkoutsos Nannicini Tavernelli Pelofske Bärtschi Eidenbenz Lehmkuehler Parseval unpackbits bitorder argsort searchsorted cumsum triu kron einsum */}
+
+*Usage estimate: 14 minutes on a Heron r3 processor (NOTE: This is an estimate only. Your runtime might vary.)*
+## Learning outcomes
+
+- Learn how an ancilla-free linear combination of unitaries (LCU) replaces one hard-to-implement circuit with a weighted ensemble of simpler circuits, at the cost of a sampling overhead $\Gamma$
+- Decompose a QAOA cardinality penalty into $n+1$ layers of single-qubit $R_Z$ gates with the discrete Fourier transform
+- Pool the samples of the ensemble with the LCU weights and evaluate them with the conditional value at risk (CVaR) at level $1/\Gamma$
+- Run the full 107-circuit LCU ensemble of a 106-qubit densest-$k$-subgraph problem on an IBM Quantum&reg; processor
+
+## Prerequisites
+
+- [Quantum approximate optimization algorithm](/tutorials/quantum-approximate-optimization-algorithm)
+- [Warm-start QAOA with the Optimization Mapper Qiskit addon](/tutorials/warm-start-qaoa)
+- [Advanced techniques for QAOA](/tutorials/advanced-techniques-for-qaoa), for CVaR and SWAP strategies
+
+## Background
+
+The quantum approximate optimization algorithm (QAOA) often handles a constraint with a quadratic penalty. For the cardinality constraint $\mathbf{1}^T x = k$, the penalty $\lambda(\mathbf{1}^T x - k)^2$ couples every pair of qubits, so the cost layer needs $O(n^2)$ $R_{ZZ}$ gates on an all-to-all graph. On a heavy-hex processor that circuit is far too deep at 100 qubits. This tutorial follows Carrera Vazquez, Egger, and Woerner [\[1\]](#references), who replace the penalty with a weighted ensemble of circuits that contain only single-qubit gates. The cost is more samples, not more circuit depth.
+
+### Ancilla-free LCU for sampling
+
+Write a unitary as a linear combination of unitaries, $U = \sum_j c_j V_j$, with $c_j \in \mathbb{C}$. To implement $U$ exactly, you need an ancilla qubit and controlled $V_j$ gates. When you only want to sample good bitstrings, you can omit both. Instead, run circuit $V_j$ with probability $q_j = |c_j| / \|c\|_1$ and pool the outcomes. The probability $\tilde p_x$ of any bitstring $x$ in the pooled samples then satisfies
+
+$$
+\tilde p_x \geq \frac{p_x}{\Gamma}, \qquad \Gamma = \|c\|_1^2,
+$$
+
+where $p_x$ is its probability under the coherent circuit [\[1\]](#references). The ensemble samples every bitstring that the coherent circuit samples, at a cost of at most $\Gamma$ times more shots. For optimization that is enough, because you evaluate each sampled bitstring classically and keep the best one.
+
+### Fourier decomposition of the cardinality penalty
+
+The penalty depends on $x$ only through its Hamming weight $w = \mathbf{1}^T x \in \{0, \ldots, n\}$. Any phase $e^{i\varphi(w)}$ therefore has a discrete Fourier expansion with $n+1$ terms:
+
+$$
+e^{i\varphi(w)} = \sum_{j=0}^{n} c_j e^{i\theta_j w}, \qquad \theta_j = \frac{2\pi j}{n+1}, \qquad c_j = \frac{1}{n+1}\sum_{w=0}^{n} e^{i\varphi(w)} e^{-i\theta_j w}.
+$$
+
+Each term is easy to implement, because $e^{i\theta w}$ equals $R_Z(\theta)^{\otimes n}$ up to a global phase. The penalty layer becomes a combination of $n+1$ circuits that differ only in one layer of $R_Z(\theta_j)$ gates. Because $|e^{i\varphi(w)}| = 1$, Parseval's identity gives $\|c\|_2 = 1$, so $\Gamma \leq n+1$. The sampling overhead grows at most linearly in $n$.
+
+### CVaR at level $1/\Gamma$
+
+The conditional value at risk $\mathrm{CVaR}_\alpha$ of a distribution of objective values is the mean of its best $\alpha$ fraction. The bound on $\tilde p_x$ implies that the CVaR of the pooled ensemble at level $\alpha = 1/\Gamma$ is at least the coherent circuit's expectation value [\[2\]](#references):
+
+$$
+\mathrm{CVaR}_{1/\Gamma}\left[f(\tilde X)\right] \geq \mathbb{E}\left[f(X)\right].
+$$
+
+The paper tests the method by comparing $\mathrm{CVaR}_{1/\Gamma}$ of the ensemble with $\langle H \rangle$ of the coherent circuit. See the [advanced QAOA tutorial](/tutorials/advanced-techniques-for-qaoa) for CVaR as a QAOA objective [\[3\]](#references).
+
+### The problem and the circuits
+
+The densest-$k$-subgraph problem asks for the $k$ nodes of a graph $G = (V, E)$ that span the most edges. With the penalty factor $\lambda = 1 + \max_i \deg(i)$, a string that breaks the constraint never scores higher than the best feasible string, and the problem becomes the maximization of
+
+$$
+f_\lambda(x) = \sum_{(i,j) \in E} x_i x_j - \lambda\left(\mathbf{1}^T x - k\right)^2 .
+$$
+
+The circuits use a warm-start initial state that is biased toward weight $k$ [\[4\]](#references), and the matching mixer. The initial state is $|\psi_0\rangle = R_Y(\theta_\mathrm{init})^{\otimes n}|0\rangle$ with $\theta_\mathrm{init} = 2\arcsin\sqrt{k/n}$, and the mixer is $M(\beta) = [R_Y(\theta_\mathrm{init})R_Z(-2\beta)R_Y(-\theta_\mathrm{init})]^{\otimes n}$. The coherent depth-one circuit prepares $M(\beta)\,e^{-i\gamma H}|\psi_0\rangle$, where $H$ is the diagonal operator of $f_\lambda$. Its LCU replaces the penalty factor $e^{i\gamma\lambda(w-k)^2}$ with branch $j$:
+
+$$
+|\psi_j\rangle = M(\beta)\, R_Z(\theta_j)^{\otimes n}\, e^{-i\gamma H_1}|\psi_0\rangle,
+$$
+
+where $H_1$ contains only the graph's edges. The coherent circuit needs all-to-all connectivity, while every branch needs only the graph's own edges.
+## Requirements
+
+Before starting this tutorial, be sure you have the following installed:
+
+- Qiskit SDK v2.6 or later, with [visualization](https://docs.quantum.ibm.com/api/qiskit/visualization) support
+- Qiskit Runtime v0.52 or later (`pip install qiskit-ibm-runtime`)
+- [Optimization Mapper Qiskit addon](https://qiskit.github.io/qiskit-opt-mapper/) v0.1 or later (`pip install qiskit-addon-opt-mapper`)
+- NetworkX (`pip install networkx`)
+## Setup
+
+Import the packages and define the helper functions that both examples use: the problem model, the Fourier coefficients, the circuits, the classical evaluation of bitstrings, and the CVaR.
+
+```python
+# Added by doQumentation — installs the packages this notebook needs if they are missing
+import importlib.util
+
+_needed = {"matplotlib": "matplotlib", "networkx": "networkx", "numpy": "numpy", "qiskit": "qiskit", "qiskit_addon_opt_mapper": "qiskit-addon-opt-mapper", "qiskit_ibm_runtime": "qiskit-ibm-runtime"}
+_missing = [pip for module, pip in _needed.items()
+            if importlib.util.find_spec(module) is None]
+# One at a time, so a package that fails to install does not block the others
+for _pip in _missing:
+    %pip install -q {_pip}
+if not _missing:
+    print("\u2713 All required packages are installed")
+```
+
+```python
+import json
+from urllib.request import urlopen
+
+import matplotlib.pyplot as plt
+import networkx as nx
+import numpy as np
+from qiskit import QuantumCircuit
+from qiskit.circuit import Parameter
+from qiskit.circuit.library import PauliEvolutionGate
+from qiskit.primitives import StatevectorSampler
+from qiskit.quantum_info import Operator, Statevector
+from qiskit.transpiler import CouplingMap, generate_preset_pass_manager
+from qiskit.transpiler.passes.routing.commuting_2q_gate_routing import (
+    SwapStrategy,
+)
+from qiskit_addon_opt_mapper import OptimizationProblem
+from qiskit_addon_opt_mapper.converters import EqualityToPenalty
+from qiskit_addon_opt_mapper.translators import to_ising
+from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler
+from qiskit_ibm_runtime.fake_provider import FakeBoston
+```
+
+```python
+def dks_operators(num_nodes, k, edges, lam):
+    """Cost operators of densest k-subgraph with the Optimization Mapper addon.
+
+    Returns (cost_op, full_op, offset): cost_op is H_1 (edges only), full_op is
+    H (edges and penalty), and f_lam(x) = <x|full_op|x> + offset.
+    """
+    problem = OptimizationProblem("densest_k_subgraph")
+    for i in range(num_nodes):
+        problem.binary_var(f"x{i}")
+    problem.maximize(quadratic={(f"x{i}", f"x{j}"): 1 for i, j in edges})
+    # to_ising returns the operator to minimize, -f, so negate it
+    cost_op = -to_ising(problem)[0]
+    problem.linear_constraint(
+        {f"x{i}": 1 for i in range(num_nodes)}, "==", k, name="cardinality"
+    )
+    penalized = EqualityToPenalty(penalty=lam).convert(problem)
+    op, offset = to_ising(penalized)
+    return cost_op.simplify(), (-op).simplify(), -offset
+
+def penalty_lcu(num_nodes, k, lam, gamma):
+    """Fourier LCU of the penalty phase exp(i gamma lam (w - k)^2), w = 0..n."""
+    w = np.arange(num_nodes + 1)
+    coeffs = np.fft.fft(np.exp(1j * gamma * lam * (w - k) ** 2)) / (
+        num_nodes + 1
+    )
+    thetas = 2 * np.pi * w / (num_nodes + 1)
+    weights = np.abs(coeffs) / np.abs(coeffs).sum()
+    overhead = np.abs(coeffs).sum() ** 2
+    return thetas, coeffs, weights, overhead
+
+def warm_start_qaoa(num_qubits, theta_init, op, gamma, beta, lcu_angle=None):
+    """Depth-one warm-start QAOA: M(beta) [RZ(lcu_angle)] exp(-i gamma op) |psi_0>."""
+    qc = QuantumCircuit(num_qubits)
+    qc.ry(theta_init, range(num_qubits))
+    qc.append(PauliEvolutionGate(op, time=gamma), range(num_qubits))
+    if lcu_angle is not None:
+        qc.rz(lcu_angle, range(num_qubits))
+    qc.ry(-theta_init, range(num_qubits))
+    qc.rz(-2 * beta, range(num_qubits))
+    qc.ry(theta_init, range(num_qubits))
+    return qc
+
+def evaluate(bits, edges, k, lam):
+    """Objective f, Hamming weight w, and f_lam for 0/1 rows (column i = node i)."""
+    e = np.asarray(edges)
+    f = (bits[:, e[:, 0]] & bits[:, e[:, 1]]).sum(axis=1, dtype=np.int64)
+    w = bits.sum(axis=1, dtype=np.int64)
+    return f, w, f - lam * (w - k) ** 2
+
+def cvar(values, weights, alpha):
+    """Upper-tail CVaR: mean of the best alpha fraction of the weighted values."""
+    order = np.argsort(values)[::-1]
+    v = np.asarray(values, dtype=float)[order]
+    p = np.asarray(weights, dtype=float)[order]
+    p = p / p.sum()
+    j = np.searchsorted(np.cumsum(p), alpha)
+    return (v[:j] @ p[:j] + (alpha - p[:j].sum()) * v[j]) / alpha
+```
+
+## Small-scale simulator example
+
+The paper's first study uses a 12-node random 3-regular graph with $k = 4$. At 12 qubits you can compute every probability exactly, so you can check the LCU guarantee directly and reproduce the first two rows of the paper's Table I.
+
+### Step 1: Map classical inputs to a quantum problem
+
+Build the graph with the authors' seed, set $\lambda = 1 + \max_i \deg(i) = 4$, and use the Optimization Mapper addon to convert the problem to the two diagonal operators $H_1$ (edges only) and $H$ (edges plus penalty).
+
+```python
+num_nodes, k = 12, 4
+graph = nx.random_regular_graph(3, num_nodes, seed=42)
+edges = sorted(tuple(sorted(e)) for e in graph.edges())
+lam = 1 + max(degree for _, degree in graph.degree())
+theta_init = 2 * np.arcsin(np.sqrt(k / num_nodes))
+
+cost_op, full_op, offset = dks_operators(num_nodes, k, edges, lam)
+print(f"{num_nodes} nodes, {len(edges)} edges, k = {k}, lambda = {lam}")
+print(f"H_1 has {len(cost_op)} terms, H has {len(full_op)} terms")
+```
+
+```text
+12 nodes, 18 edges, k = 4, lambda = 4
+H_1 has 30 terms, H has 78 terms
+```
+
+The authors optimized the coherent circuit's $\langle H \rangle$ with a grid search followed by COBYLA (Experiment 1 of [\[1\]](#references)). Use their optimum $(\beta^*, \gamma^*)$ to build the coherent circuit, then compute the Fourier coefficients of the penalty phase $\varphi(w) = \gamma^*\lambda(w-k)^2$ at the same $\gamma^*$. The inverse transform must reproduce the phase exactly, and $\Gamma$ must not exceed $n + 1 = 13$.
+
+```python
+beta_star, gamma_star = 3.355135, 6.221475  # Table I, Experiment 1
+
+coherent = warm_start_qaoa(
+    num_nodes, theta_init, full_op, gamma_star, beta_star
+)
+
+thetas, coeffs, weights, overhead = penalty_lcu(num_nodes, k, lam, gamma_star)
+w = np.arange(num_nodes + 1)
+target = np.exp(1j * gamma_star * lam * (w - k) ** 2)
+rebuilt = np.exp(1j * np.outer(w, thetas)) @ coeffs
+print(f"max reconstruction error: {np.abs(rebuilt - target).max():.1e}")
+print(f"Gamma = {overhead:.4f} (bound n + 1 = {num_nodes + 1})")
+
+theta = Parameter("θ")
+basis = warm_start_qaoa(
+    num_nodes, theta_init, cost_op, gamma_star, beta_star, lcu_angle=theta
+)
+```
+
+```text
+max reconstruction error: 4.7e-15
+Gamma = 11.5211 (bound n + 1 = 13)
+```
+
+### Step 2: Optimize problem for quantum hardware execution
+
+Transpile the coherent circuit and one basis circuit for a 156-qubit Heron r3 processor, using the `FakeBoston` snapshot, and compare their two-qubit gate counts. The basis circuit keeps only the 18 graph edges, while the penalty adds an interaction for each of the 66 qubit pairs.
+
+```python
+fake_backend = FakeBoston()
+pass_manager = generate_preset_pass_manager(
+    optimization_level=3, backend=fake_backend, seed_transpiler=42
+)
+for name, circuit in [("coherent", coherent), ("LCU basis", basis)]:
+    isa = pass_manager.run(circuit)
+    two_qubit_depth = isa.depth(lambda instr: instr.operation.num_qubits == 2)
+    print(
+        f"{name:>9} circuit: {isa.count_ops().get('cz', 0):4d} CZ gates, "
+        f"two-qubit depth {two_qubit_depth}"
+    )
+```
+
+```text
+coherent circuit:  234 CZ gates, two-qubit depth 114
+LCU basis circuit:   81 CZ gates, two-qubit depth 29
+```
+
+### Step 3: Execute using Qiskit primitives
+
+Run all 13 branches as one primitive unified bloc (PUB) on the local `StatevectorSampler`. The PUB contains the basis circuit with one parameter value for each Fourier angle $\theta_j$, and each branch uses $2^{15}$ shots. For the exact reference values, also compute each branch's probabilities and the coherent circuit's probabilities with `Statevector`. Decompose the evolution gate into $R_Z$ and $R_{ZZ}$ gates first, so that both simulators can apply it gate by gate.
+
+```python
+shots = 2**15
+sampler = StatevectorSampler(default_shots=shots, seed=42)
+measured_basis = basis.decompose()
+measured_basis.measure_all()
+job = sampler.run([(measured_basis, thetas.reshape(-1, 1))])
+branch_bytes = job.result()[
+    0
+].data.meas.array  # shape (13 branches, shots, 2 bytes)
+
+exact_coherent = Statevector(coherent.decompose()).probabilities()
+exact_branches = np.array(
+    [
+        Statevector(basis.assign_parameters([t]).decompose()).probabilities()
+        for t in thetas
+    ]
+)
+```
+
+### Step 4: Post-process and return result in desired classical format
+
+Evaluate every bitstring classically. The sampled ensemble pools each branch's shots with weight $q_j$ per branch, and the exact ensemble is the mixture $\sum_j q_j\, p_j(x)$. Then compare the ensemble's $\mathrm{CVaR}_{1/\Gamma}$ with the coherent $\langle H \rangle$, and list the paper's Table I values next to them.
+
+```python
+# Exact values of every 12-bit string, in Statevector index order
+indices = np.arange(2**num_nodes)
+all_bits = ((indices[:, None] >> np.arange(num_nodes)) & 1).astype(np.uint8)
+f_all, w_all, f_lam_all = evaluate(all_bits, edges, k, lam)
+feasible = w_all == k
+optimum = f_all[feasible].max()
+exact_lcu = weights @ exact_branches
+
+def summary(values, probs, f, feasible):
+    return {
+        "<H>": values @ probs / probs.sum(),
+        "CVaR": cvar(values, probs, 1 / overhead),
+        "P(feasible)": probs[feasible].sum() / probs.sum(),
+        "P(optimal)": probs[feasible & (f == optimum)].sum() / probs.sum(),
+    }
+
+# Sampled ensemble: unpack the bits so that column i holds qubit i, and give
+# each shot of branch j the weight q_j / shots
+sampled = np.unpackbits(branch_bytes[..., ::-1], axis=-1, bitorder="little")
+f_s, w_s, f_lam_s = evaluate(
+    sampled[..., :num_nodes].reshape(-1, num_nodes), edges, k, lam
+)
+shot_weights = np.repeat(weights / shots, shots)
+
+rows = {
+    "coherent circuit (exact)": summary(
+        f_lam_all, exact_coherent, f_all, feasible
+    ),
+    "LCU ensemble (exact)": summary(f_lam_all, exact_lcu, f_all, feasible),
+    "LCU ensemble (sampled)": summary(f_lam_s, shot_weights, f_s, w_s == k),
+}
+paper = {
+    "coherent": (-0.3344, None, 0.5898, 0.0068),
+    "LCU": (-16.9382, 2.2987, 0.1592, 0.0016),
+}
+print(f"Gamma = {overhead:.4f}, CVaR level 1/Gamma = {1 / overhead:.4f}\n")
+print(f"{'':26}{'<H>':>9}{'CVaR':>9}{'P(feas.)':>10}{'P(opt.)':>9}")
+for name, r in rows.items():
+    print(
+        f"{name:26}{r['<H>']:9.4f}{r['CVaR']:9.4f}"
+        f"{r['P(feasible)']:10.4f}{r['P(optimal)']:9.4f}"
+    )
+for name, (h, c, pf, po) in paper.items():
+    c_text = f"{c:9.4f}" if c is not None else f"{'':9}"
+    print(f"{'paper, ' + name:26}{h:9.4f}{c_text}{pf:10.4f}{po:9.4f}")
+```
+
+```text
+Gamma = 11.5211, CVaR level 1/Gamma = 0.0868
+
+                                <H>     CVaR  P(feas.)  P(opt.)
+coherent circuit (exact)    -0.3343   3.0785    0.5895   0.0068
+LCU ensemble (exact)       -16.8984   2.2993    0.1594   0.0016
+LCU ensemble (sampled)     -16.8749   2.2962    0.1593   0.0016
+paper, coherent             -0.3344             0.5898   0.0068
+paper, LCU                 -16.9382   2.2987    0.1592   0.0016
+```
+
+The comparison shows the tradeoff that the method makes:
+
+- **The guarantee holds.** The ensemble's $\mathrm{CVaR}_{1/\Gamma}$ of about 2.30 exceeds the coherent $\langle H \rangle$ of $-0.33$, as the bound requires, and the sampled ensemble agrees with the exact one up to shot noise.
+- **The ensemble is a worse sampler on average.** Its mean objective is about $-16.9$, and it finds feasible strings less often. No branch has a penalty layer to hold the Hamming weight at $k$, and its $R_Z$ angle shifts the weight up or down, so each branch alone samples a feasible string at most 24% of the time, compared with 59% for the coherent circuit.
+- **The optimum is still sampled.** The optimal subgraph (4 edges among 4 nodes) still appears, with about a quarter of its coherent probability, well above the $1/\Gamma \approx 0.087$ that the guarantee promises.
+
+The small differences from the paper's Table I come mostly from the rounding of the published angles. The value $\Gamma = 11.5211$ matches the authors' released code.
+
+The next figure shows the weights $q_j$ and the objective-value distributions. Wherever the coherent distribution has weight, the ensemble's distribution lies on or above the lower bound $p_x / \Gamma$.
+
+```python
+def by_value(values, probs):
+    """Total probability of each distinct objective value."""
+    unique, inverse = np.unique(values, return_inverse=True)
+    return unique, np.bincount(inverse, weights=probs)
+
+fig, (ax_w, ax_d) = plt.subplots(
+    1, 2, figsize=(11, 3.8), layout="constrained"
+)
+ax_w.bar(np.arange(num_nodes + 1), weights, color="tab:blue")
+ax_w.set_xlabel(r"branch $j$ (angle $\theta_j = 2\pi j / 13$)")
+ax_w.set_ylabel(r"LCU weight $q_j$")
+ax_w.set_title(rf"Fourier weights, $\Gamma$ = {overhead:.2f}")
+
+for probs, label, style in [
+    (exact_coherent, "coherent circuit", dict(marker="o", color="tab:gray")),
+    (exact_lcu, "LCU ensemble", dict(marker="s", color="tab:blue")),
+    (
+        exact_coherent / overhead,
+        r"coherent / $\Gamma$ (lower bound)",
+        dict(marker="", linestyle="--", color="black"),
+    ),
+]:
+    vals, p = by_value(f_lam_all, probs)
+    keep = vals >= -10
+    ax_d.plot(vals[keep], p[keep], label=label, **style)
+ax_d.set_yscale("log")
+ax_d.set_xlabel(r"objective value $f_\lambda(x)$")
+ax_d.set_ylabel("probability")
+ax_d.set_title("Exact objective-value distributions")
+ax_d.legend(fontsize=9)
+plt.show()
+```
+
+![Output of the previous code cell](/docs/images/tutorials/fourier-lcu-qaoa/extracted-outputs/9fcacfe6-0.avif)
+
+## Large-scale hardware example
+
+The paper's hardware study uses a 106-node graph built from the qubit connectivity of a Heron processor. The authors took a $5 \times 3$ heavy-hex lattice and added every pair of qubits that three layers of parallel SWAP gates bring next to each other. The result has 328 edges, so its cost layer runs on heavy-hex hardware with only three SWAP layers. With $k = 35$ and $\lambda = 9$, the coherent penalty would need all 5,565 qubit pairs. The LCU instead needs $n + 1 = 107$ basis circuits, and this section runs all of them.
+
+### Step 1: Map classical inputs to a quantum problem
+
+Download the instance from the authors' repository, pinned to a commit, so that it matches the instance in the paper. The file also holds the authors' depth-one parameters and the IBM&reg; CPLEX&reg; optimum, 98 edges.
+
+```python
+COMMIT = "b61843bea754ae6a3dc9fc05c0f4a16dcedf6a01"
+DATA_URL = f"https://raw.githubusercontent.com/stefan-woerner/fourier-lcu/{COMMIT}/data"
+with urlopen(
+    f"{DATA_URL}/20260505_k_densest_data_1p100penalty.json"
+) as response:
+    instance = json.load(response)
+
+edges_hw = sorted(tuple(sorted(e)) for e in instance["graph_edges"])
+n_hw, k_hw, lam_hw = 106, instance["k"], instance["penalty"]
+optimum_hw = instance["optimal objective value"]
+theta_init_hw = 2 * np.arcsin(np.sqrt(k_hw / n_hw))
+print(f"{n_hw} nodes, {len(edges_hw)} edges, k = {k_hw}, lambda = {lam_hw}")
+print(f"optimum = {optimum_hw:.0f} edges")
+```
+
+```text
+106 nodes, 328 edges, k = 35, lambda = 9.0
+optimum = 98 edges
+```
+
+At 106 qubits you cannot simulate the coherent circuit, but its depth-one expectation value has a closed form, because the warm start and the mixer act on each qubit separately [\[1\]](#references). For $H = \sum_i h_i Z_i + \sum_{i<j} J_{ij} Z_i Z_j$, every one- and two-qubit reduced state before the mixer is a product of simple factors over the other qubits. The next function evaluates $\langle H \rangle$ this way in less than one second.
+
+```python
+def depth_one_expectation(op, offset, theta_init, beta, gamma):
+    """Exact <f> = <op> + offset of the depth-one warm-start QAOA state.
+
+    op must be diagonal with Z and ZZ terms only. The warm start is a product
+    state and exp(-i gamma op) is diagonal, so each reduced state is a product
+    of single-qubit factors over the spectator qubits.
+    """
+    n = op.num_qubits
+    h, J = np.zeros(n), np.zeros((n, n))
+    for label, qubits, c in op.to_sparse_list():
+        if label == "Z":
+            h[qubits[0]] += c.real
+        elif label == "ZZ":
+            J[qubits[0], qubits[1]] += c.real
+            J[qubits[1], qubits[0]] += c.real
+        else:
+            raise ValueError(f"unsupported term {label}")
+    amp = np.array([np.cos(theta_init / 2), np.sin(theta_init / 2)])
+    z = np.array([1.0, -1.0])  # Z eigenvalue of |0> and |1>
+    mixer = QuantumCircuit(1)
+    mixer.ry(-theta_init, 0)
+    mixer.rz(-2 * beta, 0)
+    mixer.ry(theta_init, 0)
+    u = Operator(mixer).data
+    z_out = (
+        u.conj().T @ np.diag(z) @ u
+    )  # Z after the mixer (Heisenberg picture)
+
+    def log_spectator(c):  # log <psi_0| exp(-i gamma c Z) |psi_0> per qubit
+        return np.log(
+            amp[0] ** 2 * np.exp(-1j * gamma * c)
+            + amp[1] ** 2 * np.exp(1j * gamma * c)
+        )
+
+    # One-qubit terms: rho_i[x, x'] for every qubit i
+    rho1 = np.zeros((n, 2, 2), complex)
+    for x in range(2):
+        for xp in range(2):
+            d = z[x] - z[xp]
+            rho1[:, x, xp] = (
+                amp[x]
+                * amp[xp]
+                * np.exp(
+                    -1j * gamma * h * d + log_spectator(J * d).sum(axis=1)
+                )
+            )
+    # Two-qubit terms: rho_ij[(x_i, x_j), (x_i', x_j')] for every pair i < j
+    iu, ju = np.triu_indices(n, 1)
+    rho2 = np.zeros((len(iu), 4, 4), complex)
+    for a in range(4):
+        for b in range(4):
+            (xi, xj), (yi, yj) = divmod(a, 2), divmod(b, 2)
+            di, dj = z[xi] - z[yi], z[xj] - z[yj]
+            spectators = (
+                log_spectator(J[iu] * di + J[ju] * dj).sum(axis=1)
+                - log_spectator(J[iu, ju] * dj)  # remove k = i
+                - log_spectator(J[iu, ju] * di)  # remove k = j
+            )
+            local = (
+                h[iu] * di
+                + h[ju] * dj
+                + J[iu, ju] * (z[xi] * z[xj] - z[yi] * z[yj])
+            )
+            rho2[:, a, b] = (
+                amp[xi]
+                * amp[xj]
+                * amp[yi]
+                * amp[yj]
+                * np.exp(-1j * gamma * local + spectators)
+            )
+    one = np.einsum("iab,ba->i", rho1, z_out).real
+    two = np.einsum("pab,ba->p", rho2, np.kron(z_out, z_out)).real
+    return offset + h @ one + J[iu, ju] @ two
+```
+
+Check the function against the exact 12-qubit value of the small-scale example. Then evaluate it at the parameters $(\beta, \gamma)$ stored with the instance, which the authors' recorded hardware runs used. The result is the coherent circuit's $\langle H \rangle$, the value that the ensemble's $\mathrm{CVaR}_{1/\Gamma}$ must exceed.
+
+```python
+check = depth_one_expectation(
+    full_op, offset, theta_init, beta_star, gamma_star
+)
+print(
+    f"12-qubit check: {check:.6f} versus {rows['coherent circuit (exact)']['<H>']:.6f}"
+)
+
+cost_op_hw, full_op_hw, offset_hw = dks_operators(
+    n_hw, k_hw, edges_hw, lam_hw
+)
+beta_hw, gamma_hw = instance["beta"], instance["gamma"]
+energy_hw = depth_one_expectation(
+    full_op_hw, offset_hw, theta_init_hw, beta_hw, gamma_hw
+)
+stored = instance["qaoa_energy_at_beta_gamma"] + instance["offset"]
+thetas_hw, _, weights_hw, overhead_hw = penalty_lcu(
+    n_hw, k_hw, lam_hw, gamma_hw
+)
+print(f"beta = {beta_hw:.5f}, gamma = {gamma_hw:.6f}")
+print(f"<H> = {energy_hw:.4f} (stored with the instance: {stored:.4f})")
+print(
+    f"Gamma = {overhead_hw:.4f}, CVaR level 1/Gamma = {1 / overhead_hw:.5f}"
+)
+```
+
+```text
+12-qubit check: -0.334337 versus -0.334337
+```
+
+```text
+beta = -0.17453, gamma = 0.003262
+<H> = 11.3447 (stored with the instance: 11.3447)
+Gamma = 101.9460, CVaR level 1/Gamma = 0.00981
+```
+
+The coherent circuit at these parameters has $\langle H \rangle = 11.34$. The paper quotes a reference value of 23.55 from its own parameter optimization [\[1\]](#references). The recorded runs and this tutorial use the stored parameters. The ensemble has $\Gamma = 101.95 \leq n + 1 = 107$, so the guarantee refers to the best $1/\Gamma \approx 1\%$ of the pooled samples.
+
+### Step 2: Optimize problem for quantum hardware execution
+
+To rebuild the authors' SWAP network, color the heavy-hex edges with three colors and use one color class for each SWAP layer. Then confirm that the edges that the network reaches are the same as the 328 edges of the instance. The `SwapStrategy` class, which Qiskit's [`Commuting2qGateRouter`](https://docs.quantum.ibm.com/api/qiskit/qiskit.transpiler.passes.Commuting2qGateRouter) pass uses, tracks which qubits become neighbors after each layer.
+
+```python
+def heavy_hex_swap_network(rows=5, cols=3, num_layers=3):
+    """Heavy-hex edges and SWAP layers of the authors' instance (paper App. F)."""
+    hexagons = nx.hexagonal_lattice_graph(cols, rows)
+    index = {node: i for i, node in enumerate(hexagons.nodes())}
+    heavy_hex = nx.Graph()
+    for i, (u, v) in enumerate(hexagons.edges()):  # one extra qubit per edge
+        bridge = hexagons.number_of_nodes() + i
+        heavy_hex.add_edges_from([(index[u], bridge), (bridge, index[v])])
+    colors = nx.greedy_color(
+        nx.line_graph(heavy_hex), strategy="saturation_largest_first"
+    )
+    classes = [
+        sorted(tuple(sorted(e)) for e, c in colors.items() if c == color)
+        for color in range(3)
+    ]
+    layers = [classes[(layer + 2) % 3] for layer in range(num_layers)]
+    native = sorted(tuple(sorted(e)) for e in heavy_hex.edges())
+    coupling = CouplingMap(native)
+    coupling.make_symmetric()
+    strategy = SwapStrategy(
+        coupling, swap_layers=[tuple(edges) for edges in layers]
+    )
+    reached = set(native)
+    for layer in range(num_layers):
+        reached |= {
+            tuple(sorted(e)) for e in strategy.new_connections(layer + 1)
+        }
+    return native, layers, reached
+
+native_edges, swap_layers, reached = heavy_hex_swap_network()
+print(
+    f"{len(native_edges)} heavy-hex edges, SWAP layers of "
+    f"{[len(layer) for layer in swap_layers]} gates"
+)
+print("reaches exactly the instance's edges:", reached == set(edges_hw))
+```
+
+```text
+120 heavy-hex edges, SWAP layers of [34, 46, 40] gates
+reaches exactly the instance's edges: True
+```
+
+Build the basis circuit on the heavy-hex qubits. At each stage, apply $R_{ZZ}(\gamma/2)$ to every instance edge whose two nodes currently sit on a heavy-hex edge and that has not been applied yet, then run the next SWAP layer. An $R_{ZZ}$ gate on an edge that is about to be swapped goes directly before its SWAP gate, so the transpiler merges the pair into three CZ gates. The single-qubit part of $e^{-i\gamma H_1}$ is a layer of $R_Z$ gates at the start, and the measurements undo the final permutation. The circuit has three parameters, so one ISA circuit serves all 107 branches and both parameter sets.
+
+The SWAP gates do the routing, so keep them. Otherwise, the level-3 preset pass manager removes them in its initialization stage and routes the circuit again. Use the level-1 initialization stage instead.
+
+```python
+def edge_layers(pairs):
+    """Split pairs into groups of disjoint pairs (one group per edge color)."""
+    if not pairs:
+        return []
+    colors = nx.greedy_color(
+        nx.line_graph(nx.Graph(pairs)), "saturation_largest_first"
+    )
+    groups = {}
+    for edge, color in colors.items():
+        groups.setdefault(color, []).append(tuple(sorted(edge)))
+    return [groups[color] for color in sorted(groups)]
+
+def lcu_basis_circuit(gamma, theta, beta):
+    """Penalty-LCU basis circuit of the 106-node instance on the SWAP network."""
+    qc = QuantumCircuit(n_hw, n_hw)
+    qc.ry(theta_init_hw, range(n_hw))
+    degree = np.bincount(np.ravel(edges_hw), minlength=n_hw)
+    for q in range(n_hw):  # single-qubit part of exp(-i gamma H_1)
+        qc.rz(-gamma * int(degree[q]) / 2, q)
+    todo, node_at = (
+        set(edges_hw),
+        list(range(n_hw)),
+    )  # node_at[qubit] = graph node
+    for stage in range(len(swap_layers) + 1):
+        swaps = swap_layers[stage] if stage < len(swap_layers) else []
+        ready = [
+            e
+            for e in native_edges
+            if tuple(sorted((node_at[e[0]], node_at[e[1]]))) in todo
+        ]
+        for group in edge_layers([e for e in ready if e not in swaps]):
+            for a, b in group:
+                qc.rzz(gamma / 2, a, b)
+                todo.discard(tuple(sorted((node_at[a], node_at[b]))))
+        for a, b in swaps:
+            pair = tuple(sorted((node_at[a], node_at[b])))
+            if pair in todo:  # merges with the SWAP gate during transpilation
+                qc.rzz(gamma / 2, a, b)
+                todo.discard(pair)
+            qc.swap(a, b)
+            node_at[a], node_at[b] = node_at[b], node_at[a]
+    assert not todo, "every edge must be applied once"
+    qc.rz(theta, range(n_hw))  # the LCU basis layer
+    qc.ry(-theta_init_hw, range(n_hw))
+    qc.rz(-2 * beta, range(n_hw))
+    qc.ry(theta_init_hw, range(n_hw))
+    for q in range(n_hw):
+        qc.measure(q, node_at[q])  # classical bit i holds node i
+    return qc
+
+gamma_p, theta_p, beta_p = Parameter("γ"), Parameter("θ"), Parameter("β")
+circuit_hw = lcu_basis_circuit(gamma_p, theta_p, beta_p)
+
+# Assumes that you saved your IBM Quantum credentials earlier
+service = QiskitRuntimeService()
+backend = service.least_busy(
+    operational=True, simulator=False, min_num_qubits=133
+)
+pass_manager_hw = generate_preset_pass_manager(
+    optimization_level=3, backend=backend, seed_transpiler=42
+)
+pass_manager_hw.init = generate_preset_pass_manager(
+    optimization_level=1, backend=backend
+).init
+isa_hw = pass_manager_hw.run(circuit_hw)
+print(f"backend: {backend.name}")
+print(
+    f"CZ gates: {isa_hw.count_ops()['cz']}, two-qubit depth: "
+    f"{isa_hw.depth(lambda instr: instr.operation.num_qubits == 2)} "
+    "(paper: 886 CZ gates, depth 25)"
+)
+```
+
+```text
+backend: ibm_boston
+CZ gates: 788, two-qubit depth: 21 (paper: 886 CZ gates, depth 25)
+```
+
+### Step 3: Execute using Qiskit primitives
+
+Submit one Sampler job with a single PUB that binds the ISA circuit to the 107 Fourier angles $\theta_j$. The paper used $2^{15} = 32{,}768$ shots per branch. At the default repetition delay each shot takes approximately 0.26 ms of QPU time, so that would take approximately 15 minutes. This run uses 28,000 shots per branch instead. To fit a smaller QPU budget, lower `shots_hw`. For example, $2^{14}$ shots per branch take approximately 8 minutes, at the cost of a noisier CVaR and a slightly lower best feasible value. Before you submit a job this large, you can get its usage without spending QPU time by passing `dry_run=True` to `sampler.run` (see [dry-run jobs](/guides/dry-run-jobs)). The Sampler runs with its default options, as the authors' runs did.
+
+```python
+shots_hw = 28_000
+values = [{gamma_p: gamma_hw, theta_p: t, beta_p: beta_hw} for t in thetas_hw]
+pub = (isa_hw, [[v[p] for p in isa_hw.parameters] for v in values])
+
+sampler = Sampler(mode=backend)
+sampler.options.environment.job_tags = ["TUT_FLCU"]
+job = sampler.run([pub], shots=shots_hw)
+print(f"job ID: {job.job_id()}")
+result = job.result()
+print(f"QPU usage: {job.usage()} s")
+```
+
+```text
+job ID: dccg8e8290vc7395ghb0
+```
+
+```text
+QPU usage: 793 s
+```
+
+### Step 4: Post-process and return result in desired classical format
+
+Evaluate every shot classically and pool the branches with their weights $q_j$, as in the small-scale example. Then compare with the coherent $\langle H \rangle$ and with the authors' ten recorded runs of the same experiment on `ibm_boston` in May 2026, which used $2^{15}$ shots per branch.
+
+```python
+def ensemble_metrics(branch_bytes, weights_hw, overhead_hw):
+    """Pool the branches, shape (107, shots, bytes), with the LCU weights q_j."""
+    values, shot_weights, feasible, best = [], [], [], 0
+    for j, branch in enumerate(branch_bytes):
+        bits = np.unpackbits(branch[:, ::-1], axis=1, bitorder="little")[
+            :, :n_hw
+        ]
+        f, w, f_lam = evaluate(bits, edges_hw, k_hw, lam_hw)
+        values.append(f_lam)
+        shot_weights.append(np.full(len(f_lam), weights_hw[j] / len(f_lam)))
+        feasible.append(w == k_hw)
+        if (w == k_hw).any():
+            best = max(best, f[w == k_hw].max())
+    values, shot_weights = (
+        np.concatenate(values),
+        np.concatenate(shot_weights),
+    )
+    return {
+        "CVaR": cvar(values, shot_weights, 1 / overhead_hw),
+        "P(feasible)": shot_weights[np.concatenate(feasible)].sum(),
+        "best feasible": best,
+    }
+
+metrics = ensemble_metrics(result[0].data.c.array, weights_hw, overhead_hw)
+
+recorded = []  # the authors' ten runs of Experiment 1 (stored as "exp2")
+for stamp in [
+    "20260510_101522",
+    "20260510_111438",
+    "20260510_120611",
+    "20260510_130311",
+    "20260510_142445",
+    "20260511_095940",
+    "20260511_105225",
+    "20260511_114054",
+    "20260511_124155",
+    "20260511_140805",
+]:
+    with urlopen(
+        f"{DATA_URL}/results/{stamp}_hardware_exp2_metrics.json"
+    ) as r:
+        run = json.load(r)
+    recorded.append(
+        (
+            run["metrics"]["cvar"],
+            run["metrics"]["feasible_probability"],
+            run["best_feasible_solution"]["objective"],
+        )
+    )
+recorded = np.array(recorded)
+
+print(f"coherent circuit <H> = {energy_hw:.2f}, optimum = {optimum_hw:.0f}\n")
+print(f"{'':22}{'CVaR':>8}{'P(feasible)':>13}{'best feasible':>15}")
+print(
+    f"{'this run':22}{metrics['CVaR']:8.2f}{metrics['P(feasible)']:13.4f}"
+    f"{metrics['best feasible']:15.0f}"
+)
+for label, stat in [
+    ("recorded runs, mean", np.mean),
+    ("recorded runs, max", np.max),
+]:
+    c, pf, best = stat(recorded, axis=0)
+    print(f"{label:22}{c:8.2f}{pf:13.4f}{best:15.1f}")
+```
+
+```text
+coherent circuit <H> = 11.34, optimum = 98
+
+                          CVaR  P(feasible)  best feasible
+this run                 41.40       0.0282             63
+recorded runs, mean      39.97       0.0272           57.4
+recorded runs, max       40.01       0.0275           60.0
+```
+
+The pooled ensemble's $\mathrm{CVaR}_{1/\Gamma}$ is far above the coherent circuit's $\langle H \rangle$. The guarantee applies only to noise-free circuits, so on hardware this result is an observation, not a proof. However, the margin is large. This run is also slightly better than the authors' recorded runs on all three measures, despite fewer shots per branch, possibly because of the shallower circuit and the calibration of the processor at the time of the run.
+
+The best feasible subgraph is still far from the optimum of 98 edges. Under 3% of the pooled samples are feasible, because most branches with large weight $q_j$ shift the Hamming weight away from $k$. The paper reports the same limitation for the full ensemble, and its Experiments 2 and 3 address it by training a single basis circuit (see [Extensions to consider](#extensions-to-consider)). The following figure compares this run with the recorded runs.
+
+```python
+fig, (ax_c, ax_b) = plt.subplots(
+    1, 2, figsize=(11, 3.2), layout="constrained"
+)
+jitter = np.linspace(-0.1, 0.1, len(recorded))
+for ax, column, key in [(ax_c, 0, "CVaR"), (ax_b, 2, "best feasible")]:
+    ax.scatter(
+        recorded[:, column],
+        jitter,
+        color="tab:gray",
+        label="recorded runs (May 2026)",
+    )
+    ax.scatter(
+        metrics[key],
+        0.35,
+        marker="*",
+        s=160,
+        color="tab:blue",
+        label="this run",
+    )
+    ax.set_yticks([])
+    ax.set_ylim(-0.5, 0.7)
+ax_c.axvline(energy_hw, linestyle=":", color="black")
+ax_c.text(energy_hw, -0.4, r" coherent $\langle H \rangle$", fontsize=9)
+ax_c.set_xlabel(r"$\mathrm{CVaR}_{1/\Gamma}$ of the pooled ensemble")
+ax_b.axvline(optimum_hw, linestyle="--", color="black")
+ax_b.text(optimum_hw, -0.4, "optimum ", fontsize=9, ha="right")
+ax_b.set_xlabel("best feasible objective value (edges)")
+ax_b.legend(fontsize=9, loc="upper left")
+plt.show()
+```
+
+![Output of the previous code cell](/docs/images/tutorials/fourier-lcu-qaoa/extracted-outputs/6f4074d0-0.avif)
+
+### Extensions to consider
+
+The paper goes further. With the analytic expectation value, you can try the first of the following extensions at low cost:
+
+- **Optimize the depth-one parameters.** Each call of `depth_one_expectation` takes a fraction of a second, so a local search, such as the SciPy Nelder-Mead method started at the stored parameters, is quick. It finds $\langle H \rangle = 24.47$ at $(\beta, \gamma) = (-0.1028, 0.00636)$, with a smaller overhead $\Gamma = 88.94$. Rescale $\gamma$ by about $10\lambda$ during the search, because $\langle H \rangle$ is far more sensitive to $\gamma$ than to $\beta$.
+- **Train a single basis circuit.** Instead of the whole ensemble, optimize one basis circuit's $(\beta, \gamma, \theta)$ on hardware with $\mathrm{CVaR}_{1/\Gamma}$ as the objective (Experiment 2 on hardware). The trained $\theta$ acts as a Lagrange multiplier of the constraint, and on `ibm_boston` this raised the best feasible value to 72.3 on average and 80 at most, compared with 57.4 and 60 for the ensemble (Table III of [\[1\]](#references)). With CVaR as the training objective, the single circuit is a heuristic. The paper's argument that one branch matches the ensemble holds only for linear objectives such as $\langle H \rangle$.
+- **Use the XY mixer.** The Fourier construction extends to permutation-invariant unitaries through a Fourier expansion over SU(2), so the all-to-all XY mixer also becomes an ensemble of single-qubit rotation layers. A single trained XY basis circuit reached 76.8 on average and 81 at most (Experiment 3 on hardware).
+
+The authors' [repository](https://github.com/stefan-woerner/fourier-lcu) contains the code for Experiments 2 and 3.
+## Next steps
+
+<Admonition type="tip" title="Recommendations">
+- Read the [advanced techniques for QAOA](/tutorials/advanced-techniques-for-qaoa) tutorial for SWAP strategies and CVaR at larger depth.
+- Try the [warm-start QAOA](/tutorials/warm-start-qaoa) tutorial for other ways to bias the initial state.
+- Learn about [sampler noise management](/guides/sampler-noise-management) to add dynamical decoupling and twirling to the hardware run.
+- Explore the [Optimization Mapper Qiskit addon](https://qiskit.github.io/qiskit-opt-mapper/) for other constraints and problem classes.
+</Admonition>
+
+## References
+
+\[1] A. Carrera Vazquez, D. J. Egger, and S. Woerner, *Efficient Fourier-Based Linear Combination of Unitaries and Applications in Quantum Optimization*, [arXiv:2605.18985](https://arxiv.org/abs/2605.18985) (2026).
+
+\[2] S. V. Barron, D. J. Egger, E. Pelofske, A. Bärtschi, S. Eidenbenz, M. Lehmkuehler, and S. Woerner, *Provable bounds for noise-free expectation values computed from noisy samples*, [Nature Computational Science 4, 865 (2024)](https://doi.org/10.1038/s43588-024-00709-1).
+
+\[3] P. K. Barkoutsos, G. Nannicini, A. Robert, I. Tavernelli, and S. Woerner, *Improving Variational Quantum Optimization using CVaR*, [Quantum 4, 256 (2020)](https://doi.org/10.22331/q-2020-04-20-256).
+
+\[4] D. J. Egger, J. Mareček, and S. Woerner, *Warm-starting quantum optimization*, [Quantum 5, 479 (2021)](https://doi.org/10.22331/q-2021-06-17-479).
+
+<TutorialFeedback />

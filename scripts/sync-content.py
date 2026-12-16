@@ -67,7 +67,7 @@ ADDON_TUTORIALS_AT_IBM = {
     "AQC-Tensor": "/tutorials/approximate-quantum-compilation-for-time-evolution",
 }
 # Addons whose tutorials we used to take from their GitHub repos and that IBM
-# now documents itself under docs/addons/ (mirrored at /addons/, see
+# now documents itself under docs/tools/ (mirrored at /tools/, see
 # ADDON_DOCS_DIR); Jan, 2026-11-12: remove the old tutorial where a new page
 # exists. The old routes redirect on the 404 page (MANUAL in
 # scripts/generate-retired-pages.py). Display name → the addon's folder there.
@@ -114,12 +114,13 @@ KNOWN_GUIDE_SUBSITES = ["qiskit", "ibm-quantum-compute", "managed-workflows"]
 # (its own small subsite on IBM's site). The page stays /guides/<name> in the
 # main guides sidebar; the API reference links to IBM.
 FUNCTIONS_DIR = "docs/functions"
-# IBM's addon documentation (since June 2026): docs/addons/<addon>/, each with
-# its own _toc.json (parentUrl /docs/guides/addons) and its own sidebar on
-# IBM's site. Mirrored at the same path, /addons/<addon>/..., one sidebar per
-# addon. English only for now: translation/v2/english-only.json keeps these
-# pages and sidebars out of the translation pipeline and the label check.
-ADDON_DOCS_DIR = "docs/addons"
+# IBM's addon documentation: docs/addons/<addon>/ since June 2026, renamed to
+# docs/tools/<addon>/ upstream in December 2026 (Qiskit/documentation#6079).
+# Each addon has its own _toc.json and its own sidebar on IBM's site.
+# Mirrored at the same path, /tools/<addon>/..., one sidebar per addon (the
+# old /addons/... routes redirect there, see generate-retired-pages.py).
+# translation/v2/english-only.json lists the locales that translate them.
+ADDON_DOCS_DIR = "docs/tools"
 
 # What to sync from upstream (content + images)
 CONTENT_PATHS = [
@@ -129,7 +130,7 @@ CONTENT_PATHS = [
     FUNCTIONS_DIR,
     ADDON_DOCS_DIR,
     *(f"public/docs/images/{s}" for s in KNOWN_GUIDE_SUBSITES),
-    "public/docs/images/addons",
+    "public/docs/images/tools",
     "learning/courses",
     "learning/modules",
     "public/docs/images/tutorials",
@@ -384,10 +385,10 @@ _ADDON_DOCS_CACHE: Optional[list] = None
 
 
 def addon_docs() -> list[dict]:
-    """The addons in upstream docs/addons/ (see ADDON_DOCS_DIR).
+    """The addons in upstream docs/tools/ (see ADDON_DOCS_DIR).
 
     Each entry: folder (the addon's folder name, also its route under
-    /addons/), sidebar (the Docusaurus sidebar id, "addons" + camelCase +
+    /tools/), sidebar (the Docusaurus sidebar id, "addons" + camelCase +
     "Sidebar") and toc (the parsed _toc.json).
     """
     global _ADDON_DOCS_CACHE
@@ -404,12 +405,12 @@ def addon_docs() -> list[dict]:
 
 
 def _addon_link(m: "re.Match") -> str:
-    """/docs/addons/<addon>/x → /addons/<addon>/x for an addon we mirror."""
+    """/docs/tools/<addon>/x (or the old /docs/addons/…) → /tools/<addon>/x for an addon we mirror."""
     prefix, addon, rest = m.group(1), m.group(2), m.group(3) or ""
     if addon not in {a["folder"] for a in addon_docs()}:
         return m.group(0)
     rest = re.sub(r"/index$", "", rest.rstrip("/"))
-    return f"{prefix}/addons/{addon}{rest}"
+    return f"{prefix}/tools/{addon}{rest}"
 
 
 def _mirrored_addons() -> set[str]:
@@ -420,7 +421,7 @@ def _github_io_addon_link(m: "re.Match") -> str:
     """https://qiskit.github.io/<addon>/... → our mirror or the addon's repo.
 
     IBM took the per-addon sites on qiskit.github.io down (they 404) and moved
-    the docs into docs/addons/. An addon we mirror goes to /addons/<addon>, to
+    the docs into docs/tools/. An addon we mirror goes to /tools/<addon>, to
     the matching guide when one exists (how_tos/choose_subspace_dimension.html
     → guides/choose-subspace-dimension), else to the addon's home page. An
     addon we do not mirror goes to its GitHub repository (Qiskit/qiskit-<name>,
@@ -434,14 +435,14 @@ def _github_io_addon_link(m: "re.Match") -> str:
         guides = UPSTREAM_DIR / ADDON_DOCS_DIR / repo / "guides"
         if stem and stem != "index" and any((guides / f"{stem}{ext}").is_file()
                                             for ext in (".mdx", ".md", ".ipynb")):
-            return f"{prefix}/addons/{repo}/guides/{stem}"
-        return f"{prefix}/addons/{repo}"
+            return f"{prefix}/tools/{repo}/guides/{stem}"
+        return f"{prefix}/tools/{repo}"
     return f"{prefix}https://github.com/Qiskit/{RETIRED_GITHUB_IO_ADDONS[repo]}"
 
 
 # qiskit.github.io/<addon> sites that IBM took down (404 on 2026-11-13), with
 # the GitHub repository each one moved to. Sites still up (e.g.
-# qiskit-addon-utils) are left alone. A mirrored addon's links go to /addons/.
+# qiskit-addon-utils) are left alone. A mirrored addon's links go to /tools/.
 RETIRED_GITHUB_IO_ADDONS = {
     "qiskit-addon-aqc-tensor": "qiskit-aqc-tensor",
     "qiskit-addon-cutting": "qiskit-cutting",
@@ -461,12 +462,12 @@ RETIRED_GITHUB_IO_ADDONS = {
 def rewrite_subsite_links(content: str) -> str:
     """/docs/<subsite>/x → /guides/x, and /docs/<subsite> → its overview page;
     /docs/functions/<name> → /guides/<name> (see FUNCTIONS_DIR);
-    /docs/addons/<addon>/x → /addons/<addon>/x (see ADDON_DOCS_DIR).
+    /docs/tools/<addon>/x (and the old /docs/addons/…) → /tools/<addon>/x (see ADDON_DOCS_DIR).
 
     Runs before MDX_TRANSFORMS, whose catch-all would otherwise send these
     links to IBM's site.
     """
-    content = re.sub(r'(\(|href=")/docs/addons/([\w-]+)((?:/[\w./-]*)?)(?=[)"#?])',
+    content = re.sub(r'(\(|href=")/docs/(?:tools|addons)/([\w-]+)((?:/[\w./-]*)?)(?=[)"#?])',
                      _addon_link, content)
     content = re.sub(r'(\(|href=")https?://qiskit\.github\.io/(qiskit-addon-[\w-]+|fulqrum)'
                      r'((?:/[\w./-]*)?)(#[\w-]*)?(?=[)"])', _github_io_addon_link, content)
@@ -1404,11 +1405,11 @@ def process_guides():
 
 
 def process_addon_docs():
-    """Mirror upstream docs/addons/<addon>/ to docs/addons/<addon>/ (English only)."""
+    """Mirror upstream docs/tools/<addon>/ to docs/tools/<addon>/."""
     print("\n🧩 Processing addon documentation...")
     src_root = UPSTREAM_DIR / ADDON_DOCS_DIR
-    dst_root = DOCS_OUTPUT / "addons"
-    nb_root = NOTEBOOKS_OUTPUT / "addons"
+    dst_root = DOCS_OUTPUT / "tools"
+    nb_root = NOTEBOOKS_OUTPUT / "tools"
     for d in (dst_root, nb_root):
         if d.exists():
             shutil.rmtree(d)
@@ -1426,8 +1427,8 @@ def process_addon_docs():
                 content = src_path.read_text()
                 if src_path.name == "index.mdx":
                     # A relative link on an index page resolves against the
-                    # parent route here (/addons/x/index is served at /addons/x).
-                    base = f"/addons/{rel.parent.as_posix()}/"
+                    # parent route here (/tools/x/index is served at /tools/x).
+                    base = f"/tools/{rel.parent.as_posix()}/"
                     content = re.sub(r'(\]\()(?![a-z]+:|/|#)', rf"\g<1>{base}", content)
                 dst = dst_root / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -1436,7 +1437,7 @@ def process_addon_docs():
             elif src_path.suffix == ".ipynb":
                 dst = dst_root / rel.with_suffix(".mdx")
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                nb_rel = Path("addons") / rel
+                nb_rel = Path("tools") / rel
                 if convert_notebook(src_path, dst, notebook_path=nb_rel.as_posix()):
                     stats["ipynb"] += 1
                 copy_notebook_with_rewrite(src_path, NOTEBOOKS_OUTPUT / nb_rel, nb_rel)
@@ -1452,7 +1453,7 @@ def process_addon_docs():
 
 
 def _addon_doc_id(url: str) -> Optional[str]:
-    """/docs/addons/<addon>/x → addons/<addon>/x (…/index for a folder), if mirrored."""
+    """/docs/tools/<addon>/x → tools/<addon>/x (…/index for a folder), if mirrored."""
     path = url.split('#')[0].rstrip('/')
     if not path.startswith(f"/{ADDON_DOCS_DIR}/"):
         return None
@@ -1498,9 +1499,9 @@ def generate_guides_sidebar():
             if p.suffix in ('.mdx', '.ipynb') and p.stem != 'index':
                 home[f"guides/{p.stem}"] = sub["sidebar"]
     for addon in addon_docs():
-        overview_id = f"addons/{addon['folder']}/index"
+        overview_id = f"tools/{addon['folder']}/index"
         overviews[overview_id] = addon["sidebar"]
-        for p in (DOCS_OUTPUT / "addons" / addon["folder"]).rglob('*.mdx'):
+        for p in (DOCS_OUTPUT / "tools" / addon["folder"]).rglob('*.mdx'):
             home[p.relative_to(DOCS_OUTPUT).with_suffix('').as_posix()] = addon["sidebar"]
 
     sidebars: Dict[str, list] = {}
@@ -1535,7 +1536,7 @@ def generate_guides_sidebar():
     # e5e229a40; its URL now redirects to the Tools index).
     for addon in addon_docs():
         toc = addon["toc"]
-        if not (DOCS_OUTPUT / "addons" / addon["folder"] / "index.mdx").exists():
+        if not (DOCS_OUTPUT / "tools" / addon["folder"] / "index.mdx").exists():
             continue
         # English-only sidebars (translation/v2/english-only.json) can keep
         # IBM's entry labels ("Documentation home"): nothing to translate.
@@ -1546,7 +1547,7 @@ def generate_guides_sidebar():
         sidebars[addon["sidebar"]] = [
             {'type': 'link', 'href': parent, 'label': 'Guides',
              'key': 'back', 'className': 'dq-subsite-back'},
-            {'type': 'link', 'href': f"/addons/{addon['folder']}",
+            {'type': 'link', 'href': f"/tools/{addon['folder']}",
              'label': toc.get('title', addon['folder']),
              'key': 'title', 'className': 'dq-subsite-title'},
             *toc_children_to_sidebar(toc.get('children', []), guides=ctx),
@@ -1647,7 +1648,7 @@ def _guide_entry(doc_id: str, child: dict, guides: dict) -> object:
 
 def _guide_doc_id(url: str, guides: dict) -> str:
     """/docs/qiskit/foo → guides/foo; /docs/qiskit → guides/qiskit-sdk;
-    /docs/addons/x → addons/x/index (see _addon_doc_id)."""
+    /docs/tools/x → tools/x/index (see _addon_doc_id)."""
     addon_id = _addon_doc_id(url)
     if addon_id:
         return addon_id
@@ -1673,8 +1674,8 @@ def toc_children_to_sidebar(children: list, parent_key: str = "",
     `guides` (set only for the guide subsites, see generate_guides_sidebar)
     turns on IBM's sidebar layout: `collapsible: false` categories become
     section headings, every page keeps its upstream title as its label, links
-    into other subsites become refs, and /docs/addons and /docs/api pages,
-    which we do not mirror, link to IBM's site.
+    into other subsites become refs, and /docs/tools and /docs/api pages
+    we do not mirror link to IBM's site.
     """
     items = []
     for child in children:
@@ -1724,9 +1725,9 @@ def toc_children_to_sidebar(children: list, parent_key: str = "",
                 continue
             if guides:
                 doc_id = _guide_doc_id(url, guides)
-                # addons/ pages we mirror were resolved above (…/index).
-                external = ('addons/', 'api/', 'functions/')
-                if doc_id.startswith('addons/') and (DOCS_OUTPUT / f"{doc_id}.mdx").exists():
+                # tools/ pages we mirror were resolved above (…/index).
+                external = ('tools/', 'api/', 'functions/')
+                if doc_id.startswith('tools/') and (DOCS_OUTPUT / f"{doc_id}.mdx").exists():
                     items.append(_guide_entry(doc_id, child, guides))
                     continue
                 if doc_id.startswith(external) or not (DOCS_OUTPUT / f"{doc_id}.mdx").exists():
@@ -2284,7 +2285,7 @@ def sync_upstream_images():
         # Guide subsites with images of their own (only some have them).
         *((f"public/docs/images/{s}", f"docs/images/{s}") for s in KNOWN_GUIDE_SUBSITES
           if (UPSTREAM_DIR / "public/docs/images" / s).exists()),
-        ("public/docs/images/addons", "docs/images/addons"),
+        ("public/docs/images/tools", "docs/images/tools"),
         ("public/docs/open-source", "docs/open-source"),
         ("public/learning/images", "learning/images"),
     ]
@@ -2330,7 +2331,7 @@ def sync_upstream_images():
     nb_image_mappings = [
         (STATIC_DIR / "docs/images/tutorials", NOTEBOOKS_OUTPUT / "docs/images/tutorials"),
         (STATIC_DIR / "docs/images/guides", NOTEBOOKS_OUTPUT / "docs/images/guides"),
-        (STATIC_DIR / "docs/images/addons", NOTEBOOKS_OUTPUT / "docs/images/addons"),
+        (STATIC_DIR / "docs/images/tools", NOTEBOOKS_OUTPUT / "docs/images/tools"),
         (STATIC_DIR / "learning/images", NOTEBOOKS_OUTPUT / "learning/images"),
     ]
 
@@ -3259,7 +3260,7 @@ def process_addons():
         }
         desc = desc_map.get(display_name, "")
         addon_rows.append(f"| **{display_name}** | `{pip_pkg}` | {desc} |")
-    documented = ", ".join(f"[{name}](/addons/{folder})"
+    documented = ", ".join(f"[{name}](/tools/{folder})"
                            for name, folder in ADDONS_DOCUMENTED_BY_IBM.items())
     at_ibm = "\n".join(f"- [{name}]({url})" for name, url in ADDON_TUTORIALS_AT_IBM.items())
 
@@ -3615,7 +3616,7 @@ def _guide_subsite_source(local_file: Path) -> Optional[str]:
 
 PAGE_DATE_PATH_MAP = {
     "guides": "docs/guides",
-    "addons": ADDON_DOCS_DIR,
+    "tools": ADDON_DOCS_DIR,
     "tutorials": "docs/tutorials",
     "learning/courses": "learning/courses",
     "learning/modules": "learning/modules",
