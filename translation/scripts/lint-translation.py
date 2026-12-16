@@ -492,6 +492,26 @@ def check_table_row_count(
     )]
 
 
+# An MDX (ESM) import: `import X from '...'`, `import '...'`, or the first line
+# of a multi-line `import {`. Prose that starts with "import" (a sentence
+# wrapped so the word "import" opens a line) is not one.
+MDX_IMPORT_RE = re.compile(
+    r"""^import\s+(?:.+\sfrom\s+['"][^'"]+['"]|['"][^'"]+['"]|\{[^}]*)\s*;?\s*$"""
+)
+
+
+def _mdx_imports(lines: list[str]) -> set[str]:
+    """The MDX import statements outside code fences, stripped."""
+    imports, fence = set(), 0
+    for line in lines:
+        s = line.strip()
+        if s.startswith("```"):
+            fence += 1
+        if fence % 2 == 0 and MDX_IMPORT_RE.match(s):
+            imports.add(s)
+    return imports
+
+
 def check_missing_imports(
     lines: list[str], en_lines: list[str] | None
 ) -> list[tuple[str, int, str]]:
@@ -500,26 +520,7 @@ def check_missing_imports(
         return []
 
     findings = []
-
-    # Extract imports from EN (outside code blocks)
-    en_imports = set()
-    en_fence = 0
-    for line in en_lines:
-        if line.strip().startswith("```"):
-            en_fence += 1
-        if en_fence % 2 == 0 and line.strip().startswith("import "):
-            en_imports.add(line.strip())
-
-    # Extract imports from translation
-    tr_imports = set()
-    tr_fence = 0
-    for line in lines:
-        if line.strip().startswith("```"):
-            tr_fence += 1
-        if tr_fence % 2 == 0 and line.strip().startswith("import "):
-            tr_imports.add(line.strip())
-
-    missing = en_imports - tr_imports
+    missing = _mdx_imports(en_lines) - _mdx_imports(lines)
     for imp in sorted(missing):
         findings.append((
             ERROR, 0,
