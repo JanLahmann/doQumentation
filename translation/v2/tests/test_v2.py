@@ -483,6 +483,11 @@ def test_fix_match_example_prefers_the_whole_entry_to_one_that_contains_it():
                (1, polib.POEntry(msgid="Partial differential equations tutorials", msgstr="Tutorial persamaan pvan separa"))]
     assert fix.match_example({"source": "Partial differential equations tutorials"}, entries) == 1
     assert fix.match_example({"source": "partial differential equations tutorials, with the problem"}, entries) == 0
+    # The quoted translation pins the same way when the English is not quoted.
+    assert fix.match_example({"translation": "Tutorial persamaan pvan separa"}, entries) == 1
+    # Two entries equal to the quote: no exact pin; containment then takes the first that contains it.
+    twice = entries + [(2, polib.POEntry(msgid="Partial differential equations tutorials", msgstr="x"))]
+    assert fix.match_example({"source": "Partial differential equations tutorials"}, twice) == 0
 
 
 def test_fix_prepare_flagged_only_sends_just_the_pinned_entries(fix_env):

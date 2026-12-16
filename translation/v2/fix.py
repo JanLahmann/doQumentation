@@ -116,8 +116,8 @@ def match_example(example: dict, entries: list[tuple[int, polib.POEntry]]) -> in
     """Index (into the PO) of the entry a quoted example points at, or None.
 
     Tries the English quote against msgid first, then the quoted translation
-    against msgstr: containment wins, otherwise the best difflib ratio above
-    MATCH_MIN. Quotes are short excerpts, so compare against a window of the
+    against msgstr: the one entry equal to the quote wins, then containment,
+    otherwise the best difflib ratio above MATCH_MIN. Quotes are short excerpts, so compare against a window of the
     entry rather than the whole thing.
 
     The two containment directions are NOT symmetric. `q in target` — the
