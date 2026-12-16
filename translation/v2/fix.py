@@ -147,15 +147,17 @@ def match_example(example: dict, entries: list[tuple[int, polib.POEntry]]) -> in
     best: tuple[float, int | None] = (0.0, None)
     for quote, attr in ((example.get("source"), "msgid"), (example.get("translation"), "msgstr")):
         q = _norm(quote)
+        # A quote that IS a whole entry means that entry, before any entry
+        # that merely contains it: a page title "Partial differential
+        # equations tutorials" also sits inside the front-matter description
+        # above it, and containment took the description (ms, 2026-12-16).
+        # Too short a quote matches only this way ("Thus:" is inside half
+        # the corpus); the pl vqe page had four such connectives left in
+        # English that no example could reach otherwise.
+        exact = [idx for idx, e in entries if _norm(getattr(e, attr)) == q] if q else []
+        if len(exact) == 1:
+            return exact[0]
         if len(q) < 12:
-            # Too short to match by containment or ratio ("Thus:" is inside
-            # half the corpus), but a reviewer who quotes a short entry IN
-            # FULL means that entry. Take it when exactly one entry equals
-            # the quote; the pl vqe page had four such connectives left in
-            # English that no example could reach otherwise.
-            exact = [idx for idx, e in entries if _norm(getattr(e, attr)) == q]
-            if len(exact) == 1:
-                return exact[0]
             continue
         for idx, e in entries:
             target = _norm(getattr(e, attr))

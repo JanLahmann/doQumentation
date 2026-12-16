@@ -473,6 +473,18 @@ def test_fix_match_example_takes_a_short_quote_only_when_it_is_the_whole_entry()
     assert fix.match_example({"source": "Hence:"}, entries) is None      # not on the page
 
 
+def test_fix_match_example_prefers_the_whole_entry_to_one_that_contains_it():
+    """A page title quoted in full must reach the title, not the front-matter
+    description above it that contains the same words (ms, 2026-12-16)."""
+    import polib
+    fix = _fix_module()
+    entries = [(0, polib.POEntry(msgid="Browse partial differential equations tutorials, with the problem each one solves.",
+                                 msgstr="Layari tutorial persamaan pembezaan separa.")),
+               (1, polib.POEntry(msgid="Partial differential equations tutorials", msgstr="Tutorial persamaan pvan separa"))]
+    assert fix.match_example({"source": "Partial differential equations tutorials"}, entries) == 1
+    assert fix.match_example({"source": "partial differential equations tutorials, with the problem"}, entries) == 0
+
+
 def test_fix_prepare_flagged_only_sends_just_the_pinned_entries(fix_env):
     fix, tr, pairs = fix_env
     spec = [{"rel": "guides/noise.mdx", "note": "untranslated",
