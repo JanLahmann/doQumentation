@@ -1,6 +1,6 @@
 # Translation Status
 
-*Auto-generated on 2026-12-16 by `translation-status.py --write-status`.*
+*Auto-generated on 2026-12-17 by `translation-status.py --write-status`.*
 *Do not edit manually — regenerate with:*
 
 ```bash
@@ -17,23 +17,23 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 
 | Locale | Code | Pages | Entries | Fuzzy | Untranslated | Pages mid-update | Reviewed pages |
 |--------|------|------:|--------:|------:|-------------:|-----------------:|---------------:|
-| German | `de` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Spanish | `es` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Ukrainian | `uk` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Japanese | `ja` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| French | `fr` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Italian | `it` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Portuguese | `pt` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Tagalog | `tl` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Arabic | `ar` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Hebrew | `he` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Malay | `ms` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Indonesian | `id` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Thai | `th` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Korean | `ko` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Polish | `pl` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Romanian | `ro` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
-| Czech | `cs` | 576/576 | 33822 | 0 | 0 | 0 | 203 |
+| German | `de` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Spanish | `es` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Ukrainian | `uk` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Japanese | `ja` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| French | `fr` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Italian | `it` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Portuguese | `pt` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Tagalog | `tl` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Arabic | `ar` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Hebrew | `he` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Malay | `ms` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Indonesian | `id` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Thai | `th` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Korean | `ko` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Polish | `pl` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Romanian | `ro` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
+| Czech | `cs` | 596/596 | 34781 | 0 | 0 | 0 | 121 |
 
 ## Per-Locale Detail
 
@@ -41,168 +41,168 @@ deep-review verdict in their PO header (`CONTRIBUTING-REVIEWS.md`).
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Spanish (`es`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Ukrainian (`uk`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Japanese (`ja`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### French (`fr`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Italian (`it`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Portuguese (`pt`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Tagalog (`tl`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Arabic (`ar`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Hebrew (`he`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Malay (`ms`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Indonesian (`id`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Thai (`th`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Korean (`ko`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Polish (`pl`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Romanian (`ro`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
 
 ### Czech (`cs`)
 
 | Section | Pages | Entries | Fuzzy | Untranslated | Reviewed pages |
 |---------|------:|--------:|------:|-------------:|---------------:|
-| Tutorials | 75/75 | 6637 | 0 | 0 | 9 |
-| Guides | 208/208 | 8498 | 0 | 0 | 57 |
-| Courses | 169/169 | 12202 | 0 | 0 | 126 |
-| Modules | 16/16 | 2463 | 0 | 0 | 3 |
-| Other | 108/108 | 4022 | 0 | 0 | 8 |
+| Tutorials | 84/84 | 7106 | 0 | 0 | 7 |
+| Guides | 208/208 | 8532 | 0 | 0 | 53 |
+| Courses | 170/170 | 12291 | 0 | 0 | 50 |
+| Modules | 16/16 | 2470 | 0 | 0 | 3 |
+| Other | 118/118 | 4382 | 0 | 0 | 8 |
