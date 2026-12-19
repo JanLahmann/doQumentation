@@ -20,6 +20,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -243,6 +244,22 @@ def clone_or_update_upstream():
         result = run_command(["git", "pull", "--ff-only"], cwd=UPSTREAM_DIR)
         if result.returncode != 0:
             print("  Warning: git pull failed, continuing with existing content")
+    elif os.environ.get("UPSTREAM_SHA"):
+        # Docker builds: .dockerignore leaves the submodule out of the context,
+        # so CI passes its gitlink and we fetch exactly that commit.
+        sha = os.environ["UPSTREAM_SHA"]
+        print(f"  Fetching pinned commit {sha[:10]} (sparse)...")
+        for cmd in (
+            ["git", "init", "-q", str(UPSTREAM_DIR)],
+            ["git", "-C", str(UPSTREAM_DIR), "sparse-checkout", "set"] + CONTENT_PATHS,
+            ["git", "-C", str(UPSTREAM_DIR), "fetch", "-q", "--depth", "1",
+             "--filter=blob:none", "https://github.com/Qiskit/documentation.git", sha],
+            ["git", "-C", str(UPSTREAM_DIR), "checkout", "-q", "FETCH_HEAD"],
+        ):
+            result = run_command(cmd)
+            if result.returncode != 0:
+                print(f"  Error: {' '.join(cmd[:4])} failed: {result.stderr}")
+                sys.exit(1)
     else:
         print("  Cloning repository (this may take a moment)...")
         result = run_command([
