@@ -60,7 +60,7 @@ const STORAGE_KEY_CE_SAVED_AT = 'doqumentation_ce_saved_at';
 const STORAGE_KEY_BACKEND_OVERRIDE = 'doqumentation_backend_override';
 
 // Qiskit version for the Binder (github-pages) backend. Selects which
-// pre-built QuBins image tag (https://github.com/QuBins/qiskit-images) the
+// pre-built QuBins image tag (https://github.com/QuBins-org/qiskit-images) the
 // mybinder URL points at. Only affects the Binder tier; CE/local are baked
 // in / user-controlled. null = use the default (current) tag.
 const STORAGE_KEY_QISKIT_VERSION = 'doqumentation_qiskit_version';
@@ -87,7 +87,7 @@ export function qiskitTagHasNbgitpuller(tag: QiskitTag): boolean {
 // the QuBins tag Dockerfile.jupyter builds the CE/Docker image FROM.
 // A CI guard (ci.yml "qiskit-lockstep") fails the build if they diverge, so a
 // bump of one can't silently leave the other on an older Qiskit.
-// QuBins/qiskit-images keeps this image warm on mybinder (at least daily) by
+// QuBins-org/qiskit-images keeps this image warm on mybinder (at least daily) by
 // naming the tag in its own warm list; doQumentation has no warm-up of its
 // own since 2026-10. Before changing the default, ask QuBins to warm the new
 // tag. The other SUPPORTED_QISKIT_TAGS are not guaranteed warm; the Settings
@@ -322,12 +322,12 @@ function buildConfigFor(env: JupyterConfig['environment']): JupyterConfig | null
         token: '',
         thebeEnabled: true,
         labEnabled: false,
-        // QuBins pre-built image (https://github.com/QuBins/qiskit-images).
+        // QuBins pre-built image (https://github.com/QuBins-org/qiskit-images).
         // Tag = the user's chosen Qiskit version (Settings) or DEFAULT_QISKIT_TAG,
         // which is kept in lockstep with Dockerfile.jupyter's QuBins base
         // (CI-enforced). getQiskitTag() validates against the
         // allow-list, so this URL is always well-formed.
-        binderUrl: `https://mybinder.org/v2/gh/QuBins/qiskit-images/${getQiskitTag()}`,
+        binderUrl: `https://mybinder.org/v2/gh/QuBins-org/qiskit-images/${getQiskitTag()}`,
         environment: 'github-pages',
       };
     }
@@ -943,7 +943,7 @@ export function getBinderLabUrl(config: JupyterConfig, notebookPath: string, loc
   // uses the default image instead (openBinderLab copies the notebook into a
   // running light session through the contents API).
   const binderUrl = config.environment === 'github-pages' && !qiskitTagHasNbgitpuller(getQiskitTag())
-    ? `https://mybinder.org/v2/gh/QuBins/qiskit-images/${DEFAULT_QISKIT_TAG}`
+    ? `https://mybinder.org/v2/gh/QuBins-org/qiskit-images/${DEFAULT_QISKIT_TAG}`
     : config.binderUrl;
   // mybinder's `urlpath` query param is forwarded to the JupyterHub user
   // session as the post-launch URL. The whole nbgitpuller query is

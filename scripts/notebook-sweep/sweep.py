@@ -49,7 +49,7 @@ def default_image() -> str:
     after the site moved to 2.5-xl)."""
     ts = (REPO / "src" / "config" / "jupyter.ts").read_text(encoding="utf-8")
     m = re.search(r"DEFAULT_QISKIT_TAG\b[^=]*=\s*'([^']+)'", ts)
-    return f"ghcr.io/qubins/images:{m.group(1) if m else '2.5-xl'}"
+    return f"ghcr.io/qubins-org/images:{m.group(1) if m else '2.5-xl'}"
 
 
 STOCK_IMG = os.environ.get("DOQ_IMG") or default_image()
