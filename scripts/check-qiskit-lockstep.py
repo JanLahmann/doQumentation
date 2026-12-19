@@ -59,6 +59,10 @@ def main() -> None:
         )
     for f in TAG_USERS:
         for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            # QuBins moved to QuBins-org in 2026-12; the old org's images 403.
+            if re.search(r"QuBins/qiskit-images|ghcr\.io/qubins/", line):
+                fail(f"{f.relative_to(ROOT)}:{n} points at the old QuBins org. "
+                     f"Use QuBins-org/qiskit-images and ghcr.io/qubins-org/images.")
             for tag in re.findall(r"QuBins-org/qiskit-images/(\d+\.\d+-\w+)", line):
                 if tag != default:
                     fail(f"{f.relative_to(ROOT)}:{n} names QuBins tag '{tag}' but "

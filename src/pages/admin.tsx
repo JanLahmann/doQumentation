@@ -501,7 +501,7 @@ ibmcloud ce app update --name ce-doqumentation-01 --max-scale 1`}</CodeBlock>
 
           <h3>Binder Federation (cache check)</h3>
           <p style={{ fontSize: '0.85rem', color: 'var(--ifm-color-emphasis-600)', marginBottom: '0.5rem' }}>
-            Click a link to launch a session on a specific federation member. A cached image starts in seconds; uncached triggers a rebuild (~30s — the QuBins stub branch is just a FROM-line on a pre-built ghcr.io image). doQumentation's daily warm-up cron (<code>binder-warmup.yml</code>) pings these every 05:30 UTC; QuBins also runs its own warmer after each build.
+            Click a link to launch a session on a specific federation member. A cached image starts in seconds; uncached triggers a rebuild (~30s — the QuBins stub branch is just a FROM-line on a pre-built ghcr.io image). QuBins keeps the default tag warm (its own warm-up runs daily and after each build); doQumentation has no warm-up of its own since 2026-10.
           </p>
           <LinkList items={[
             { label: '2i2c (primary, ~70% traffic)', url: 'https://2i2c.mybinder.org/v2/gh/QuBins-org/qiskit-images/2.5-xl' },
