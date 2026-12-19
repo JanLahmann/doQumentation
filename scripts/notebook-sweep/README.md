@@ -1,7 +1,7 @@
 # notebook-sweep — reproduce
 
 One-shot harness that executes every EN notebook in the real production
-image (`ghcr.io/qubins/images:<DEFAULT_QISKIT_TAG>` from `src/config/jupyter.ts`)
+image (`ghcr.io/qubins-org/images:<DEFAULT_QISKIT_TAG>` from `src/config/jupyter.ts`)
 on simulator/fake backends only —
 no IBM hardware, no jobs queued. Surfaces import/runtime breakage that
 users hit on doqumentation.org.
@@ -84,7 +84,7 @@ DOQ_NB_ROOT=/tmp/nb DOQ_NB_REF=origin/notebooks python3 scripts/notebook-sweep/s
 the sweep did not cover or whose code cells changed on the notebooks branch
 since. `--drop-matching REGEX` leaves out failures known to be fixed in the
 image since the run (the 2026-10-05 data drops the graphviz `neato`/`circo`
-failures, fixed by QuBins/qiskit-images#165 after that run).
+failures, fixed by QuBins-org/qiskit-images#165 after that run).
 
 Pass B (a graphviz + qiskit-ibm-transpiler patched image) was removed in
 #969's fix: graphviz ships in the QuBins image, and qiskit-ibm-transpiler
@@ -128,7 +128,7 @@ each step makes the case smaller.
      -v "$PWD/notebooks:/repo:ro" -v "$PWD/scripts/notebook-sweep:/shim:ro" \
      -v "$PWD/src:/src:ro" -v "$PWD/scripts:/scripts:ro" -v /tmp/nbout:/out \
      -e DOQ_SHIM=site -e DOQ_SIM_MODE=aer --entrypoint python3 \
-     ghcr.io/qubins/images:<tag> /shim/run_all.py /out/r /repo/<path>.ipynb
+     ghcr.io/qubins-org/images:<tag> /shim/run_all.py /out/r /repo/<path>.ipynb
    ```
 
 2. **Which call.** Copy the notebook's cells up to the slow one into a script

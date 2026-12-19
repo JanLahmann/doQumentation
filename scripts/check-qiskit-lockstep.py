@@ -5,7 +5,7 @@ the QuBins image the CE/Docker image is built from.
 Two places encode the Qiskit version, and they drifted once (Binder stayed on
 2.3-xl after the CE/Docker pin moved to 2.4.1):
 
-  1. Dockerfile.jupyter    ->  FROM ghcr.io/qubins/images:X.Y-xl  (drives CE/Docker)
+  1. Dockerfile.jupyter    ->  FROM ghcr.io/qubins-org/images:X.Y-xl  (drives CE/Docker)
   2. src/config/jupyter.ts ->  DEFAULT_QISKIT_TAG = 'X.Y-xl'      (Binder)
 
 This check fails the build if they differ, so a bump of one can't silently
@@ -37,9 +37,9 @@ def fail(msg: str) -> "None":
 
 def main() -> None:
     df_txt = DOCKERFILE.read_text(encoding="utf-8")
-    m = re.search(r"^FROM\s+ghcr\.io/qubins/images:(\d+\.\d+-xl)\b", df_txt, re.MULTILINE)
+    m = re.search(r"^FROM\s+ghcr\.io/qubins-org/images:(\d+\.\d+-xl)\b", df_txt, re.MULTILINE)
     if not m:
-        fail(f"could not find FROM ghcr.io/qubins/images:X.Y-xl in {DOCKERFILE.relative_to(ROOT)}")
+        fail(f"could not find FROM ghcr.io/qubins-org/images:X.Y-xl in {DOCKERFILE.relative_to(ROOT)}")
     image_tag = m.group(1)  # e.g. "2.5-xl"
 
     jup_txt = JUP.read_text(encoding="utf-8")
@@ -51,21 +51,21 @@ def main() -> None:
     if image_tag != default:
         fail(
             f"Binder default tag is '{default}' but Dockerfile.jupyter builds on "
-            f"ghcr.io/qubins/images:{image_tag}.\n"
+            f"ghcr.io/qubins-org/images:{image_tag}.\n"
             f"   Move both to the same tag: DEFAULT_QISKIT_TAG in src/config/jupyter.ts "
             f"(and SUPPORTED_QISKIT_TAGS) and the FROM line.\n"
             f"   A matching QuBins image must exist: "
-            f"https://github.com/QuBins/qiskit-images (branch '{default}')."
+            f"https://github.com/QuBins-org/qiskit-images (branch '{default}')."
         )
     for f in TAG_USERS:
         for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
-            for tag in re.findall(r"QuBins/qiskit-images/(\d+\.\d+-\w+)", line):
+            for tag in re.findall(r"QuBins-org/qiskit-images/(\d+\.\d+-\w+)", line):
                 if tag != default:
                     fail(f"{f.relative_to(ROOT)}:{n} names QuBins tag '{tag}' but "
                          f"DEFAULT_QISKIT_TAG is '{default}'. Point it at '{default}'.")
 
     print(f"✅ qiskit-lockstep: Binder default '{default}' matches "
-          f"the CE/Docker base ghcr.io/qubins/images:{image_tag}")
+          f"the CE/Docker base ghcr.io/qubins-org/images:{image_tag}")
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ Inputs:
 From a checkout of the `notebooks` branch:
 
 ```bash
-pip install nbmake pytest-xdist   # inside ghcr.io/qubins/images:2.5-xl or the CE image
+pip install nbmake pytest-xdist   # inside ghcr.io/qubins-org/images:2.5-xl or the CE image
 IPYTHONDIR=$PWD/ci/ipython_startup_dir \
 CI_MAX_SHOTS=1024 \
   pytest --nbmake --nbmake-timeout=300 -n 2 \

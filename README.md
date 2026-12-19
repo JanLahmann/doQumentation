@@ -159,7 +159,7 @@ doQumentation/
 ├── .github/workflows/
 │   ├── deploy.yml                 # Sync → build → deploy to GitHub Pages
 │   └── docker.yml                 # Multi-arch Docker → ghcr.io
-├── Dockerfile.jupyter             # Full stack: site + Jupyter + Qiskit on ghcr.io/qubins/images (~3 GB)
+├── Dockerfile.jupyter             # Full stack: site + Jupyter + Qiskit on ghcr.io/qubins-org/images (~3 GB)
 ├── docker-compose.yml             # jupyter service (jupyter-local target)
 ├── nginx.conf                     # SPA routing + Jupyter proxy
 ├── docusaurus.config.ts           # Site configuration
