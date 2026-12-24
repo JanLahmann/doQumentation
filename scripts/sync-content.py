@@ -498,8 +498,38 @@ def rewrite_subsite_links(content: str) -> str:
     return content
 
 
+# Upstream's authoring metadata (since December 2026): front-matter keys and a
+# trailing comment that our site does not need (Docusaurus would only turn
+# keywords into a meta tag). Left in, the inline lists make po4a's YAML parser
+# refuse the page, so it could not be translated, and every edit to the link
+# list would count as a change to the page.
+AUTHORING_KEYS = ("keywords", "category", "creation_date", "content_features", "reading_time")
+AUTHORING_LABELS = ("# Core Metadata (REQUIRED)", "# Content Features", "# Reading Time")
+# A key's line plus its continuation: indented lines (blank ones between them
+# too), list items at column 0, the closing bracket of a multi-line list.
+_AUTHORING_KEY_RE = re.compile(
+    rf"^(?:{'|'.join(AUTHORING_KEYS)}):.*\n(?:(?:[ \t]*\n)*[ \t]+\S.*\n|- .*\n|[\]}}].*\n)*", re.MULTILINE)
+_AUTHORING_LABEL_RE = re.compile(
+    rf"^(?:{'|'.join(map(re.escape, AUTHORING_LABELS))})[ \t]*\n", re.MULTILINE)
+_FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\n(.*?\n)(?=---[ \t]*(?:\n|\Z))", re.DOTALL)
+# Only as the last thing on the page, with the blank lines before it.
+_RELATED_DOCS_RE = re.compile(r"\n+\{/\*[ \t]*\nrelated_docs:(?:(?!\*/\}).)*\*/\}\s*\Z", re.DOTALL)
+
+
+def drop_authoring_metadata(content: str) -> str:
+    """Remove upstream's authoring metadata; any other front matter stays as is."""
+    def clean(m: "re.Match") -> str:
+        block = _AUTHORING_LABEL_RE.sub("", _AUTHORING_KEY_RE.sub("", m.group(1)))
+        if block == m.group(1):
+            return m.group(0)
+        return "---\n" + re.sub(r"\n{2,}", "\n", block).lstrip("\n")
+
+    return _RELATED_DOCS_RE.sub("\n", _FRONT_MATTER_RE.sub(clean, content, count=1))
+
+
 def transform_mdx(content: str, source_path: Path) -> str:
     """Transform upstream MDX to Docusaurus-compatible format."""
+    content = drop_authoring_metadata(content)
     content = rewrite_subsite_links(content)
     for pattern, replacement in MDX_TRANSFORMS:
         if callable(replacement):
