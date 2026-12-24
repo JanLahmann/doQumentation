@@ -256,4 +256,22 @@ function remarkContentFixes(options = {}) {
   };
 }
 
-module.exports = {remarkContentFixes, fixTablesPreprocessor, fixTables, fixUrl, fixAnchorTarget, readDims};
+// Docusaurus rejects `keywords` unless it is a non-empty list of non-empty
+// strings, and upstream ships `keywords: []` on some pages (Dec 2026), which
+// fails the whole build. Keep the usable entries; drop the key when none are
+// left. Runs on every page in every locale, after the default YAML parse.
+function cleanKeywords(frontMatter) {
+  if (!('keywords' in frontMatter)) return frontMatter;
+  const kept = Array.isArray(frontMatter.keywords)
+    ? frontMatter.keywords.filter((k) => typeof k === 'string' && k.trim() !== '')
+    : [];
+  const {keywords, ...rest} = frontMatter;
+  return kept.length ? {...rest, keywords: kept} : rest;
+}
+
+async function parseFrontMatter(params) {
+  const result = await params.defaultParseFrontMatter(params);
+  return {...result, frontMatter: cleanKeywords(result.frontMatter)};
+}
+
+module.exports = {remarkContentFixes, fixTablesPreprocessor, fixTables, fixUrl, fixAnchorTarget, readDims, cleanKeywords, parseFrontMatter};

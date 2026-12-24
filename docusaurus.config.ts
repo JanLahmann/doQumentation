@@ -4,7 +4,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 import {familyFooterColumn} from './family-footer';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import {remarkContentFixes, fixTablesPreprocessor} from './plugins/content-fixes';
+import {remarkContentFixes, fixTablesPreprocessor, parseFrontMatter} from './plugins/content-fixes';
 import {collectFallbackRoutes, isIndexedRoute} from './plugins/hreflang';
 import upstreamFileMeta from './src/config/upstreamFileMeta.json';
 
@@ -44,6 +44,8 @@ const config: Config = {
     // Upstream writes a paragraph straight after a table's last row; GFM then
     // swallows it into the table. See plugins/content-fixes.
     preprocessor: fixTablesPreprocessor,
+    // Upstream ships `keywords: []`, which Docusaurus rejects. See plugins/content-fixes.
+    parseFrontMatter,
     hooks: {
       onBrokenMarkdownImages: 'warn',
     },
