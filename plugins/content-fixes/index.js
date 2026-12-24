@@ -7,6 +7,9 @@
  *    the line right after a table's last row is swallowed into the table by
  *    GFM (on Teleportation it turned into unreadable maths). Insert the
  *    missing blank line.
+ *  - parseFrontMatter       (markdown.parseFrontMatter): drop empty or
+ *    blank `keywords` entries (upstream ships `keywords: []`), which
+ *    Docusaurus rejects and which would fail the whole build.
  *  - remarkContentFixes     (remark plugin):
  *      links   rewrite link forms that 404 here: relative `../api/…` (IBM
  *              API reference), `/docs/api/…`, `/…/index`, bare `/docs`,
@@ -256,22 +259,26 @@ function remarkContentFixes(options = {}) {
   };
 }
 
-// Docusaurus rejects `keywords` unless it is a non-empty list of non-empty
-// strings, and upstream ships `keywords: []` on some pages (Dec 2026), which
-// fails the whole build. Keep the usable entries; drop the key when none are
-// left. Runs on every page in every locale, after the default YAML parse.
+// Upstream ships `keywords: []` on some pages (Dec 2026); Docusaurus rejects
+// an empty list, or a null or blank entry, and the whole build fails. Drop
+// only those: null/blank entries go, and the key goes when nothing is left.
+// Anything else (numbers, dates, a malformed scalar) is left for Docusaurus
+// to accept or reject as before.
+const isBlank = (k) => k == null || (typeof k === 'string' && k.trim() === '');
+
 function cleanKeywords(frontMatter) {
-  if (!('keywords' in frontMatter)) return frontMatter;
-  const kept = Array.isArray(frontMatter.keywords)
-    ? frontMatter.keywords.filter((k) => typeof k === 'string' && k.trim() !== '')
-    : [];
   const {keywords, ...rest} = frontMatter;
+  if (!('keywords' in frontMatter)) return frontMatter;
+  if (keywords === null) return rest;
+  if (!Array.isArray(keywords) || (keywords.length && !keywords.some(isBlank))) return frontMatter;
+  const kept = keywords.filter((k) => !isBlank(k));
   return kept.length ? {...rest, keywords: kept} : rest;
 }
 
 async function parseFrontMatter(params) {
   const result = await params.defaultParseFrontMatter(params);
-  return {...result, frontMatter: cleanKeywords(result.frontMatter)};
+  const frontMatter = cleanKeywords(result.frontMatter);
+  return frontMatter === result.frontMatter ? result : {...result, frontMatter};
 }
 
 module.exports = {remarkContentFixes, fixTablesPreprocessor, fixTables, fixUrl, fixAnchorTarget, readDims, cleanKeywords, parseFrontMatter};
